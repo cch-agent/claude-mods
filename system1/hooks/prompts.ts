@@ -40,10 +40,11 @@ export const SPEC_TAIL = `
 
 ## 規格拆題（system1 mod）
 
-frontier 清空、使用者確認已有共識之後，依序做以下五步：
+frontier 清空、使用者確認已有共識之後，依序做以下六步：
 
 1. 問使用者是否產出拆題檔，選項：產出（Recommended）、不用。選「不用」即結束，不做後續步驟。完成條件：使用者已選。
 2. 寫需求簡報，內容：本意、限制與決定（附使用者原話）、已知檔案、不做的事。完成條件：每條限制都對應到本次對話的出處，簡報脫離對話也讀得懂。
 3. 派 \`system1:planner\`，prompt 為簡報全文；重派時附上 spec_id。完成條件：planner 回報 spec_id。
 4. 依 planner 回報（含轉述的關鍵字與報告摘要；hook 附上的摘要若有，以它為準）判斷。planner 回報 open_questions 時，依本 session 的 grilling 提問方式問使用者，把答案併入簡報，回到第 3 步（帶同一 spec_id）。完成條件：最新一次回報沒有 open_questions，或 planner 回應已「不再提問」。
-5. 依 planner 回報的報告摘要（hook 附上的摘要若有，以它為準），按待問題目、fail、unsure、第 2 層標記、其餘的順序列出全部條目，呼叫 \`mcp__system1__confirm_plan\`。完成條件：confirm_plan 已回傳結果。回報規格路徑；實作從使用者下一個指令開始。`
+5. 依 planner 回報的報告摘要（hook 附上的摘要若有，以它為準），按待問題目、fail、unsure、第 2 層標記、其餘的順序列出全部條目，呼叫 \`mcp__system1__confirm_plan\`。完成條件：confirm_plan 已回傳結果。
+6. 把簡報與 \`context/specs/\` 下的全部變更 commit 成一個 commit（confirm_plan 會把被取代的舊規格改成 superseded，這個變更也要一起 commit）。完成條件：\`git status\` 中 \`context/briefs/\`、\`context/specs/\` 沒有未提交的變更。回報規格路徑；實作從使用者下一個指令開始。`
