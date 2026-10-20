@@ -1,5 +1,8 @@
 # my-mods 進度與決策
 
+## 2026-10-20（移除 ship）
+- 使用者決定移除 `ship` plugin（`/ship`）：刪除 `ship/`、marketplace.json 條目與 README 說明；下方歷史紀錄保留原樣。
+
 ## 2026-10-12
 - 依 `history.jsonl` 統計常用指令（/exit、/model、/usage、/status、/clear、grill-with-docs、implement；
   自然語言：commit and push、code-review 後 commit、新 session 前先記錄進度）。
