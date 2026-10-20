@@ -129,7 +129,7 @@ const SUBMIT_SCHEMA = {
       },
     },
     out_of_scope: { type: 'array', items: { type: 'string' } },
-    supersedes: { type: 'array', items: { type: 'string' }, description: '本規格取代的舊規格 spec id；簡報寫明取代哪份舊規格時才填' },
+    supersedes: { type: 'array', items: { type: 'string' }, description: '填簡報「取代的舊規格」列出的 spec id；寫「無」時帶 []' },
     open_questions: {
       type: 'array',
       items: {
@@ -150,8 +150,10 @@ const SUBMIT_SCHEMA = {
 
 const CONFIRM_SCHEMA = {
   type: 'object',
-  properties: { spec_id: { type: 'string', description: '要確認的規格 id' } },
-  required: ['spec_id'],
+  properties: {
+    spec_ids: { type: 'array', items: { type: 'string' }, description: '要確認的規格 id；一次確認多份時全部列入' },
+    spec_id: { type: 'string', description: '確認單一規格時可用；多份請用 spec_ids' },
+  },
 }
 
 const SPEC_ID_RE = /^[A-Za-z0-9-]+$/
@@ -305,7 +307,7 @@ export const register: Register = on => {
     try {
       await $.tool.register({
         name: 'confirm_plan',
-        description: '請使用者確認規格（spec_id）。確認後規格狀態改為 confirmed；只在拆題流程最後由主 session 呼叫。',
+        description: '請使用者一次確認一或多份規格（spec_ids），只問一次；確認後狀態改為 confirmed。也可用來把誤標 superseded 的規格改回 confirmed。',
         inputSchema: CONFIRM_SCHEMA,
         isDeferred: false,
       })
@@ -395,37 +397,69 @@ export const register: Register = on => {
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'submit_plan 內部錯誤，未寫入。' }))
 
   on('tool.call', { tool: CONFIRM }, async ($, e: any, next) => {
-    const id = String(e.spec_id ?? '')
-    if (!SPEC_ID_RE.test(id)) return textResult('spec_id 格式不符。')
+    const raw: unknown[] = [...(Array.isArray(e.spec_ids) ? e.spec_ids : []), ...(typeof e.spec_id === 'string' && e.spec_id ? [e.spec_id] : [])]
+    const ids = [...new Set(raw.filter((x): x is string => typeof x === 'string'))]
+    const bad = [...new Set(raw.filter(x => typeof x !== 'string').map(x => String(x)))]
+    if (ids.length + bad.length === 0) return textResult('請帶 spec_ids。')
     const root = await getRoot($, state)
-    const spec = await readSpec($, root, id)
-    if (!spec) return textResult(`找不到規格 ${id}。`)
-    if (spec.status === 'confirmed') return textResult(`規格 ${id} 已是 confirmed。`)
+    const skipped: { id: string; why: string }[] = []
+    const already: string[] = []
+    const targets: Spec[] = []
+    for (const x of bad) skipped.push({ id: x, why: '格式不符' })
+    for (const id of ids) {
+      if (!SPEC_ID_RE.test(id)) {
+        skipped.push({ id, why: '格式不符' })
+        continue
+      }
+      const spec = await readSpec($, root, id)
+      if (!spec) skipped.push({ id, why: '找不到' })
+      else if (spec.status === 'confirmed') already.push(id)
+      else targets.push(spec)
+    }
+    const supList = (spec: Spec) => (Array.isArray(spec.supersedes) ? spec.supersedes.filter((x): x is string => typeof x === 'string') : [])
+    const lines = (head: string, items: string[]) => (items.length ? `${head}\n${items.map(x => `- ${x}`).join('\n')}\n` : '')
+    const summary = (confirmed: string[], marked: string[], base: string | undefined) =>
+      lines('已確認規格：', confirmed) +
+      lines('原本就是 confirmed：', already) +
+      lines('略過：', skipped.map(x => `${x.id}（${x.why}）`)) +
+      lines('已標 superseded：', marked) +
+      `base_commit：${base ?? '（無）'}\n實作從使用者下一個指令開始。`
+    if (targets.length === 0) return textResult(summary([], [], undefined).trimEnd())
 
-    const flagged = spec.requirements.filter(
-      r => (spec.checks.layer2[r.id]?.length ?? 0) > 0 || (spec.checks.layer3.items[r.id] && spec.checks.layer3.items[r.id]!.verdict !== 'pass'),
-    ).length
-    const sups = Array.isArray(spec.supersedes) ? spec.supersedes.filter((x): x is string => typeof x === 'string') : []
-    const sup = sups.length ? `，將取代 ${sups.join('、')}` : ''
-    const q = `規格 ${id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題${sup}，是否確認？`
-    const before = spec.checks
+    const unchanged = targets.map(t => `- ${t.id}（${t.status}）`).join('\n')
+    const q =
+      `確認以下 ${targets.length} 份規格？\n` +
+      targets
+        .map(spec => {
+          const flagged = spec.requirements.filter(
+            r => (spec.checks.layer2[r.id]?.length ?? 0) > 0 || (spec.checks.layer3.items[r.id] && spec.checks.layer3.items[r.id]!.verdict !== 'pass'),
+          ).length
+          const sups = supList(spec)
+          const sup = sups.length ? `，將取代 ${sups.join('、')}` : ''
+          return `- ${spec.id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題${sup}`
+        })
+        .join('\n')
     let ans: string
     try {
       ans = await $.ui.ask(q, ['確認', '修改', '取消'])
     } catch {
-      return textResult(`無法詢問使用者（非互動模式或已關閉），規格 ${id} 維持 draft。`)
+      return textResult(`無法詢問使用者（非互動模式或已關閉），以下規格維持原狀態：\n${unchanged}`)
     }
-    if (ans === '取消') return textResult(`使用者取消，規格 ${id} 維持 draft。`)
+    if (ans === '取消') return textResult(`使用者取消，以下規格維持原狀態：\n${unchanged}`)
     if (ans !== '確認') {
       const extra = ans === '修改' ? '' : `：${ans}`
-      return textResult(`使用者要求修改${extra}。規格 ${id} 維持 draft，請依意見調整後帶 spec_id 重派 planner。`)
+      return textResult(
+        `使用者要求修改${extra}。以下規格維持原狀態：\n${unchanged}\n請依意見調整相關簡報，帶 spec_id 重派 planner 後，再以 spec_ids 帶本次全部規格呼叫一次。`,
+      )
     }
 
-    // 詢問期間規格可能被改寫：重讀，輪數／revision／agent 有變就不確認
-    const fresh = await readSpec($, root, id)
-    if (!fresh || fresh.checks.round !== before.round || fresh.checks.revision !== before.revision || fresh.checks.agent !== before.agent) {
-      return textResult(`規格 ${id} 已更新，請重新確認。`)
+    // 詢問期間規格可能被改寫：逐份重讀，輪數／revision／agent 有變就整批不確認
+    const changed: string[] = []
+    for (const t of targets) {
+      const fresh = await readSpec($, root, t.id)
+      if (!fresh || fresh.checks.round !== t.checks.round || fresh.checks.revision !== t.checks.revision || fresh.checks.agent !== t.checks.agent) changed.push(t.id)
     }
+    if (changed.length) return textResult(`規格 ${changed.join('、')} 已更新，請重新確認。`)
     if (next.signal.aborted) return textResult('呼叫已中斷，規格狀態未變。')
     let base: string | undefined
     try {
@@ -434,28 +468,34 @@ export const register: Register = on => {
     } catch {
       // 無 git 時不記 base_commit
     }
-    const confirmed: Spec = {
-      ...spec,
-      status: 'confirmed',
-      confirmed_at: new Date(await $.clock.now()).toISOString(),
-      ...(base ? { base_commit: base } : {}),
-    }
-    await writeSpec($, root, id, confirmed)
-    // 只標本規格明確宣告取代的舊規格；superseded 只是標記，沒有程式依它判斷
-    const marked: string[] = []
-    for (const oldId of sups) {
-      if (!SPEC_ID_RE.test(oldId) || oldId === id) continue
-      const old = await readSpec($, root, oldId)
-      if (!old || old.status === 'superseded') continue
+    const confirmedAt = new Date(await $.clock.now()).toISOString()
+    const done: Spec[] = []
+    const paths: string[] = []
+    for (const t of targets) {
       try {
+        await writeSpec($, root, t.id, { ...t, status: 'confirmed', confirmed_at: confirmedAt, ...(base ? { base_commit: base } : {}) })
+        done.push(t)
+        paths.push(`${t.id}：${specsDir(root)}/${t.id}.json`)
+      } catch {
+        skipped.push({ id: t.id, why: '寫入失敗' })
+      }
+    }
+    // 只標本次確認成功的規格明確宣告取代的舊規格，排除本批 id；superseded 只是標記，沒有程式依它判斷
+    const batch = new Set(ids)
+    const olds = [...new Set(done.flatMap(supList))].filter(x => !batch.has(x))
+    const marked: string[] = []
+    for (const oldId of olds) {
+      try {
+        if (!SPEC_ID_RE.test(oldId)) continue
+        const old = await readSpec($, root, oldId)
+        if (!old || old.status === 'superseded') continue
         await writeSpec($, root, oldId, { ...old, status: 'superseded' })
         marked.push(oldId)
       } catch {
         // 略過
       }
     }
-    const markedLine = marked.length ? `\n已標 superseded：${marked.join('、')}` : ''
-    return textResult(`已確認規格 ${id}\n路徑：${specsDir(root)}/${id}.json\nbase_commit：${base ?? '（無）'}${markedLine}\n實作從使用者下一個指令開始。`)
+    return textResult(summary(paths, marked, base).trimEnd())
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'confirm_plan 內部錯誤，規格狀態未變。' }))
 
   // 寫入防護：規格檔只能經 submit_plan 修改

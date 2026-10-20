@@ -115,3 +115,10 @@
 - 刪除 `pickActiveSpec`（無呼叫端）。並存的 confirmed 都有效；superseded 只是標記。第 3 階段若需要「適用的規格」，屆時另行設計（例如由工作單路徑指定）。
 - 版本升 0.3.0（schema 變更，避免快取不更新）。
 - 使用端待辦（不屬本 repo）：更新 plugin 後，把被誤標的規格改回 confirmed；更正其 progress.md 中「開始實作哪一份，先對那一份重新 confirm_plan」的說法。
+
+## 2026-10-20（system1 0.4.0：confirm_plan 一次確認多份、拆題流程走到 confirmed）
+- 使用者要求：一次 grilling 的多份規格要能一次確認、一次出貨；流程要確實走到 confirmed。
+- `confirm_plan` 改收 `spec_ids`（保留 `spec_id` 相容），只問一次、整批同進退（修改／取消／無法詢問／詢問期間任一份被改寫 → 全部不動）；draft 與 superseded 都可確認（使用端把誤標 superseded 的規格改回 confirmed 也走這裡，不需重新 submit）。回傳分段：已確認規格／原本就是 confirmed／略過（附原因）／已標 superseded。寫入失敗為例外：已寫入者保留，失敗者列入略過，重呼叫帶全部 id 補上。supersedes 取本次確認成功者的聯集並排除本批 id。
+- SPEC_TAIL：簡報存 `context/briefs/`、可獨立實作的範圍各一份、「取代的舊規格」必填（無則寫「無」，planner 帶 `[]`）；一次派一個 planner（Agent hook 以最後一次 submit 的 `state.written` 附摘要，平行派會配錯）；第 5 步每次 spec_ids 帶全部、依最近一次回傳分支，完成條件為全部 spec_id 已 confirmed。
+- 決定（例行判斷）：使用者取消或無法詢問時跳過第 6 步（不 commit draft），回報各份狀態後結束。
+- 0.3.0 的「取消時訊息誤稱維持 draft」一併修正（改列各份實際狀態）。

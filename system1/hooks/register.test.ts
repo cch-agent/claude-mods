@@ -201,6 +201,7 @@ type WorldOpts = {
   files?: Record<string, string>
   onAsk?: (w: World) => void
   failTool?: string
+  failWrite?: (path: string) => boolean
 }
 
 /** 在 `on` 之下搭一個記憶體內的世界：fs、git、Jev、AskUserQuestion、註冊。 */
@@ -229,6 +230,7 @@ function world(on: any, o: WorldOpts = {}): World {
     return { value: t } as never
   })
   on('fs.write', (_: unknown, e: any) => {
+    if (o.failWrite?.(e.path)) throw new Error('EIO')
     w.files.set(e.path, e.text)
     w.writes.push(e.path)
     return { value: undefined } as never
@@ -482,7 +484,7 @@ test('confirm_plan：只把 supersedes 列出的規格標 superseded，略過不
   expect(w.files.get(`${SPECS}/keep-1.json`)).toBe(oldSpec('keep-1'))
   expect(w.files.get(`${SPECS}/mis.json`)).toBe(mismatch)
   expect(w.writes.some(x => x.includes('..') || x.endsWith('/nope-9.json'))).toBe(false)
-  expect(textOf(r)).toContain('已標 superseded：old-1')
+  expect(textOf(r)).toMatch(/已標 superseded：\n- old-1/)
   expect(w.asked[0]).toContain('old-1')
   expect(textOf(r)).not.toContain('nope-9')
 })
@@ -549,7 +551,7 @@ test('confirm_plan $.ui.ask reject（-p 模式）：維持 draft', async ($, on)
   const id = readJson(w, p).id
   const r = await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
   expect(readJson(w, p).status).toBe('draft')
-  expect(textOf(r)).toContain('維持 draft')
+  expect(textOf(r)).toContain(`${id}（draft）`)
 })
 
 test('已 confirmed 的規格經 submit_plan 修改 → 回 draft、清掉 confirmed_at', async ($, on) => {
@@ -765,4 +767,173 @@ test('第 4 輪拒絕訊息含「已達重寫上限」；revision 超限時含�
   w.files.set(p, JSON.stringify(s))
   const r = await $.tool.call(plan({ spec_id: id }) as any)
   expect(textOf(r)).toContain('不再提問')
+})
+
+// ---- confirm_plan 批次 ----
+const mk = async ($: any, w: World, slug: string) => {
+  await $.tool.call(plan({ slug }) as any)
+  const p = lastSpecPath(w)
+  return { p, id: readJson(w, p).id as string }
+}
+const setStatus = (w: World, p: string, status: string) => w.files.set(p, JSON.stringify({ ...readJson(w, p), status }))
+const confirmMany = ($: any, ...ids: string[]) => $.tool.call({ tool: CONFIRM, spec_ids: ids } as any)
+
+test('confirm_plan 批次：兩份 draft 一次確認，只問一次、confirmed_at 相同', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'part-a')
+  const b = await mk($, w, 'part-b')
+  const r = await confirmMany($, a.id, b.id)
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]).toContain('確認以下 2 份規格？')
+  expect(readJson(w, a.p).status).toBe('confirmed')
+  expect(readJson(w, b.p).status).toBe('confirmed')
+  expect(readJson(w, a.p).confirmed_at).toBe(readJson(w, b.p).confirmed_at)
+  expect(textOf(r)).toContain('已確認規格：')
+  expect(textOf(r)).toContain(`- ${a.id}：${a.p}`)
+  expect(textOf(r)).toContain(`- ${b.id}：${b.p}`)
+})
+
+test('confirm_plan 批次：三份 superseded 一次改回 confirmed', async ($, on) => {
+  const w = world(on)
+  const xs = [await mk($, w, 'r-a'), await mk($, w, 'r-b'), await mk($, w, 'r-c')]
+  for (const x of xs) setStatus(w, x.p, 'superseded')
+  await confirmMany($, ...xs.map(x => x.id))
+  expect(w.asked.length).toBe(1)
+  for (const x of xs) expect(readJson(w, x.p).status).toBe('confirmed')
+})
+
+test('confirm_plan 批次：混合不存在、已 confirmed、draft → 只確認 draft；全部無效不詢問', async ($, on) => {
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: oldSpec('old-1') } })
+  const d = await mk($, w, 'only-draft')
+  const r = await confirmMany($, 'nope-9', 'old-1', d.id, 'bad id')
+  const t = textOf(r)
+  expect(w.asked.length).toBe(1)
+  expect(readJson(w, d.p).status).toBe('confirmed')
+  expect(t).toContain('- nope-9（找不到）')
+  expect(t).toContain('- bad id（格式不符）')
+  expect(t).toContain('原本就是 confirmed：\n- old-1')
+})
+
+test('confirm_plan 批次：全部無效 → 不詢問，回傳不含「已確認規格」', async ($, on) => {
+  const w = world(on)
+  const r = await confirmMany($, 'nope-9')
+  expect(w.asked.length).toBe(0)
+  expect(textOf(r)).toContain('- nope-9（找不到）')
+  expect(textOf(r)).not.toContain('已確認規格')
+})
+
+for (const answer of ['取消', '修改'] as const) {
+  test(`confirm_plan 批次 ${answer}：各份維持原狀態`, async ($, on) => {
+    const w = world(on, { answer })
+    const a = await mk($, w, 'k-a')
+    const b = await mk($, w, 'k-b')
+    setStatus(w, b.p, 'superseded')
+    const r = await confirmMany($, a.id, b.id)
+    expect(readJson(w, a.p).status).toBe('draft')
+    expect(readJson(w, b.p).status).toBe('superseded')
+    expect(textOf(r)).toContain('維持原狀態')
+    expect(textOf(r)).toContain(`- ${a.id}（draft）`)
+    expect(textOf(r)).toContain(`- ${b.id}（superseded）`)
+    if (answer === '修改') expect(textOf(r)).toContain('spec_ids')
+  })
+}
+
+test('confirm_plan 批次：詢問期間其中一份被改寫 → 兩份都不確認並點名', async ($, on) => {
+  const w = world(on, {
+    onAsk: w => {
+      const p = [...w.files.keys()].filter(k => k.startsWith(SPECS + '/')).sort()[1]!
+      const s = JSON.parse(w.files.get(p)!)
+      s.checks.revision = 2
+      w.files.set(p, JSON.stringify(s))
+    },
+  })
+  const a = await mk($, w, 'c-a')
+  const b = await mk($, w, 'c-b')
+  const ps = [a, b].sort((x, y) => (x.p < y.p ? -1 : 1))
+  const r = await confirmMany($, a.id, b.id)
+  expect(textOf(r)).toContain(`規格 ${ps[1]!.id} 已更新，請重新確認`)
+  expect(textOf(r)).not.toContain(ps[0]!.id)
+  expect(readJson(w, a.p).status).toBe('draft')
+  expect(readJson(w, b.p).status).toBe('draft')
+})
+
+test('confirm_plan 批次：B 的 supersedes 含同批 A → A 仍為 confirmed', async ($, on) => {
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: oldSpec('old-1') } })
+  const a = await mk($, w, 's-a')
+  const b = await mk($, w, 's-b')
+  await $.tool.call(plan({ slug: 's-b', spec_id: b.id, supersedes: [a.id, 'old-1'] }) as any)
+  const r = await confirmMany($, a.id, b.id)
+  expect(readJson(w, a.p).status).toBe('confirmed')
+  expect(readJson(w, b.p).status).toBe('confirmed')
+  expect(readJson(w, `${SPECS}/old-1.json`).status).toBe('superseded')
+  expect(textOf(r)).toMatch(/已標 superseded：\n- old-1\n/)
+  expect(textOf(r).split('已標 superseded：')[1]).not.toContain(a.id)
+})
+
+test('confirm_plan：沒帶任何 id → 請帶 spec_ids；只帶 spec_ids 可運作', async ($, on) => {
+  const w = world(on)
+  expect(textOf(await $.tool.call({ tool: CONFIRM } as any))).toContain('請帶 spec_ids')
+  expect(textOf(await $.tool.call({ tool: CONFIRM, spec_ids: 'x' } as any))).toContain('請帶 spec_ids')
+  const a = await mk($, w, 'solo')
+  await $.tool.call({ tool: CONFIRM, spec_ids: [a.id] } as any)
+  expect(readJson(w, a.p).status).toBe('confirmed')
+})
+
+test('confirm_plan 批次：兩份各帶不同 supersedes → 兩個舊規格都標 superseded', async ($, on) => {
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: oldSpec('old-1'), [`${SPECS}/old-2.json`]: oldSpec('old-2') } })
+  const a = await mk($, w, 'm-a')
+  const b = await mk($, w, 'm-b')
+  await $.tool.call(plan({ slug: 'm-a', spec_id: a.id, supersedes: ['old-1'] }) as any)
+  await $.tool.call(plan({ slug: 'm-b', spec_id: b.id, supersedes: ['old-2'] }) as any)
+  const r = await confirmMany($, a.id, b.id)
+  expect(readJson(w, `${SPECS}/old-1.json`).status).toBe('superseded')
+  expect(readJson(w, `${SPECS}/old-2.json`).status).toBe('superseded')
+  expect(textOf(r)).toMatch(/已標 superseded：\n- old-1\n- old-2\n/)
+})
+
+test('confirm_plan 批次：第二份寫入失敗 → 略過（寫入失敗），第一份 confirmed，失敗者的 supersedes 不標', async ($, on) => {
+  let failId = ''
+  const w = world(on, {
+    files: { [`${SPECS}/old-2.json`]: oldSpec('old-2') },
+    failWrite: p => failId !== '' && p.endsWith(`/${failId}.json`),
+  })
+  const a = await mk($, w, 'w-a')
+  const b = await mk($, w, 'w-b')
+  await $.tool.call(plan({ slug: 'w-b', spec_id: b.id, supersedes: ['old-2'] }) as any)
+  failId = b.id
+  const r = await confirmMany($, a.id, b.id)
+  expect(readJson(w, a.p).status).toBe('confirmed')
+  expect(readJson(w, b.p).status).toBe('draft')
+  expect(textOf(r)).toContain(`- ${b.id}（寫入失敗）`)
+  expect(textOf(r)).not.toContain('已標 superseded')
+  expect(w.files.get(`${SPECS}/old-2.json`)).toBe(oldSpec('old-2'))
+})
+
+test('confirm_plan 批次：$.ui.ask reject → 各份維持原狀態、回傳含無法詢問', async ($, on) => {
+  const w = world(on, { answer: 'reject' })
+  const a = await mk($, w, 'j-a')
+  const b = await mk($, w, 'j-b')
+  const r = await confirmMany($, a.id, b.id)
+  expect(readJson(w, a.p).status).toBe('draft')
+  expect(readJson(w, b.p).status).toBe('draft')
+  expect(textOf(r)).toContain('無法詢問')
+  expect(textOf(r)).toContain(`- ${b.id}（draft）`)
+})
+
+test('confirm_plan 批次：全部已 confirmed → 不詢問', async ($, on) => {
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: oldSpec('old-1'), [`${SPECS}/old-2.json`]: oldSpec('old-2') } })
+  const r = await confirmMany($, 'old-1', 'old-2')
+  expect(w.asked.length).toBe(0)
+  expect(textOf(r)).toContain('原本就是 confirmed')
+  expect(textOf(r)).not.toContain('已確認規格')
+})
+
+test('confirm_plan：spec_id 與 spec_ids 帶同一 id → 只處理一次；非字串元素列入略過', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'dup')
+  const before = w.writes.length
+  const r = await $.tool.call({ tool: CONFIRM, spec_id: a.id, spec_ids: [a.id, 42] } as any)
+  expect(w.writes.length - before).toBe(1)
+  expect(w.asked[0]).toContain('確認以下 1 份規格？')
+  expect(textOf(r)).toContain('- 42（格式不符）')
 })
