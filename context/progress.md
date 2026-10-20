@@ -93,16 +93,25 @@
 
 ## 2026-10-13（system1 第 2 階段：grilling 收尾拆題，進行中）
 - 完整設計：`context/system1-phase2-design.md`（實作以它為準）。
-- 使用者決定：不做 slash command（內建已有 `/plan`），拆題接在 `grilling`／`grill-with-docs` 收尾，能搭配 grilling 提問；規格、狀態、檢查紀錄全放 `context/specs/<id>.json`（進版控、無指標檔，以 `pickActiveSpec` 推導生效者）；確認後停下等指令；Jev 只問三題。
+- 使用者決定：不做 slash command（內建已有 `/plan`），拆題接在 `grilling`／`grill-with-docs` 收尾，能搭配 grilling 提問；規格、狀態、檢查紀錄全放 `context/specs/<id>.json`（進版控、無指標檔，以 `pickActiveSpec` 推導生效者；已作廢，見 2026-10-20）；確認後停下等指令；Jev 只問三題。
 - 例行判斷（主 session）：已確認的規格被修改 → 同一檔回 draft，重新確認前沒有規格生效（原定「上一份生效」與單一檔案規則衝突）；schema 錯誤不計輪數，由 planner maxTurns 兜底；planner 只以 `$.agent.register` 註冊。
 - 分工：U1 plan.ts 純函式、U2 register.ts hook 與工具、U3 planner／SPEC_TAIL prompt（依 writing-for-agents），三個 sonnet 並行；完成後由獨立 agent review。
 - 第 1 階段 0.1.1（status 去除重複的 `system1: ` 前綴）尚未 commit，與第 2 階段一起出貨。
 - 2026-10-13 兩輪獨立 review 完成（66 測試通過）。補強內容見設計文件末「Review 後的補強」；另修 PLANNER_PROMPT：結束條件只剩「全部通過」「已達重寫上限」，「不再提問」只表示不再新增 open_questions、仍須重寫寫法問題。
-- 留待第 3 階段：`pickActiveSpec` 比照 parseSpec 檢查 id 等於檔名。
+- 留待第 3 階段：`pickActiveSpec` 比照 parseSpec 檢查 id 等於檔名。（已作廢：函式於 2026-10-20 刪除）
 - 待實機驗證（`claude --plugin-dir system1` 新 session）：grilling／grill-with-docs 收尾只出現一次、planner 可呼叫 submit_plan、前景執行與摘要、首次建立 context/specs、confirm 對話框與 status、狀態列前綴只一次。
 - 使用者要求：拆題觸發改為 skill 名稱含 `grill` 或 `plan`（不分大小寫）；同一回合只附加一次（`prompt.submit` 重設旗標）。README 補上第 2 階段說明。
 
 ## 2026-10-13（system1 暫停於第 2 階段）
 - 0.2.0 已出貨（804d44e），實機驗證 5 項通過。使用者決定先使用第 2 階段一陣子再進第 3 階段。
-- 第 3 階段開工前：請使用者提供 simple design 規則清單，逐條分為程式／Jev／agent 判斷；`pickActiveSpec` 補 id 等於檔名檢查。
+- 第 3 階段開工前：請使用者提供 simple design 規則清單，逐條分為程式／Jev／agent 判斷；~~`pickActiveSpec` 補 id 等於檔名檢查~~（已作廢，見 2026-10-20）。
 - 使用期間值得留意：`plan` 觸發範圍是否過廣、planner 拆題品質、Jev 三題的誤判（可作第 4 階段校準素材）。
+
+## 2026-10-20（system1 0.3.0：confirm_plan 只標明確取代的規格）
+- 使用端（pikachu）回報：一次 grilling 拆出的多份並存規格依序 confirm 後，只剩最後一份 confirmed，前幾份與不相干的舊規格都被標 superseded（10-18、10-19、10-20 三次）。規格檔受 hook 保護，使用端改不回。
+- 根因（已用紅燈測試證實）：`confirm_plan` 寫入 confirmed 後會把其他所有 confirmed 改成 superseded，源自「一次只生效一份」的舊假設（`pickActiveSpec`）；但沒有任何程式讀 status，該假設也不符合實際用法。
+- 修法：`submit_plan` 新增選填 `supersedes: string[]` 存進規格；`confirm_plan` 只把列出的 id 標 superseded（不合法 id、自己、不存在、內容 id 與檔名不符、已 superseded 皆略過；draft 也標，因重新拆題時舊版本可能未確認）。回傳多一行「已標 superseded：…」，詢問句附「將取代 …」。重派未帶 supersedes 時沿用舊值，帶 `[]` 清空。
+- prompt：SPEC_TAIL 第 2 步簡報要寫取代的舊規格（主 session 查 `context/specs/` 對照 intent 附 id）、planner 第 4 步填 supersedes、第 6 步括號同步。
+- 刪除 `pickActiveSpec`（無呼叫端）。並存的 confirmed 都有效；superseded 只是標記。第 3 階段若需要「適用的規格」，屆時另行設計（例如由工作單路徑指定）。
+- 版本升 0.3.0（schema 變更，避免快取不更新）。
+- 使用端待辦（不屬本 repo）：更新 plugin 後，把被誤標的規格改回 confirmed；更正其 progress.md 中「開始實作哪一份，先對那一份重新 confirm_plan」的說法。

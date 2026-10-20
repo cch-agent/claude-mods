@@ -17,7 +17,7 @@
 | `skill.prompt` hook | register.ts | skill 名稱（不分大小寫，含 plugin 前綴）符合 `/grill|plan/i` 時附加 `SPEC_TAIL`。同一回合只附加一次：閉包旗標 `appendedThisTurn`，附加後設 true，`prompt.submit` hook 重設為 false（grill-with-docs 會再載入 grilling，兩者都命中，只有先載入者被附加）；熱重載會重設旗標，可接受。仍保留 `!text.includes(SPEC_TAIL)` 檢查、原文在前，與 grill-choices 的附加共存。 |
 | `system1:planner` agent | `$.agent.register`（`PLANNER_PROMPT`） | model opus；tools `[Read, Bash, mcp__system1__submit_plan]`（此版本無 Grep/Glob；Bash 只做唯讀搜尋）；maxTurns ≈ 40；`agent.spawn` hook 強制前景執行，確保回報後才附摘要。 |
 | `mcp__system1__submit_plan` 工具 | register.ts | 唯一寫入路徑：validateSpec → 第 2 層 → 第 3 層（Jev）→ 寫檔 → 回傳 formatReport。`isDeferred: false`。忽略呼叫者傳入的 status/checks/confirmed_at/base_commit。 |
-| `mcp__system1__confirm_plan` 工具 | register.ts | `$.ui.ask` 問「共 N 條，M 條有標記，K 個未解問題，是否確認？」選項：確認／修改（Other 輸入）／取消。確認 → status=confirmed、confirmed_at、base_commit=HEAD，盡力把其他 confirmed 改 superseded。`$.ui.ask` reject（如 -p 模式）→ 維持 draft。回傳路徑與 base_commit。 |
+| `mcp__system1__confirm_plan` 工具 | register.ts | `$.ui.ask` 問「共 N 條，M 條有標記，K 個未解問題，是否確認？」選項：確認／修改（Other 輸入）／取消。確認 → status=confirmed、confirmed_at、base_commit=HEAD，盡力把本規格 `supersedes` 明確列出的舊規格（confirmed 或 draft，須存在且 id 合法）改 superseded，其餘規格不動；一次 grilling 拆出的並存規格可同時為 confirmed。詢問句在有 supersedes 時加「，將取代 <ids>」。`$.ui.ask` reject（如 -p 模式）→ 維持 draft。回傳路徑與 base_commit。 |
 | 寫入防護 | register.ts `tool.call` | Write/Edit/MultiEdit/NotebookEdit 的目標經 `$.fs.stat(p,{resolve:true}).realPath` 解析後，`isGuardedSpecPath` 為真 → `{ deny: '規格檔只能經 mcp__system1__submit_plan（帶 spec_id）修改；修改後需重新確認' }`。不攔 Bash。 |
 | Agent hook（第 1 階段） | register.ts | `subagent_type` 以 `system1:` 開頭 → 不打 Jev、不改 model；若為 `system1:planner`，`next(e)` 回來後讀最新 draft，把 formatReport 摘要放進結果的 `context`。 |
 
@@ -33,6 +33,7 @@
   "intent": "一句話本意",
   "requirements": [ { "id": "R1", "text": "...", "verify_by": "test|jev|agent" } ],
   "out_of_scope": ["..."],
+  "supersedes": ["（選填）本規格取代的舊規格 spec id；簡報寫明取代時才填"],
   "open_questions": [ { "req_id": "R3", "question": "...", "options": ["...", "..."], "recommended": 0, "why": "..." } ],
   "checks": {
     "round": 1, "revision": 1, "agent": "<agentId|main>",
@@ -41,7 +42,7 @@
                 "items": { "R1": { "single_condition": 0.91, "self_contained": 0.4, "testable": 0.8, "verdict": "unsure" } } } } }
 ```
 - id：`YYYYMMDD-HHMM-<slug>`，slug 由 planner 提供，mod 清理為 `[a-z0-9-]`，撞名加 `-2`、`-3`。
-- 「目前生效」：`pickActiveSpec` — `context/specs/` 第一層 `*.json`，略過解析失敗與 `schema !== 1`，取 `status === 'confirmed'` 中 `confirmed_at` 最新者，同時間取 id 字典序較大者。superseded 只是給人看的標記，規則不依賴它。
+- 取代關係：只由規格的 `supersedes` 明確宣告；confirm_plan 只把宣告列出的舊規格標 superseded，沒有「一次只生效一份」的規則，並存的 confirmed 規格都有效。superseded 只是給人看的標記。
 
 ## 第 2 層（程式、確定性）
 - schema 錯誤 → 回錯誤、不寫檔、不計入輪數：缺 intent、requirements 為空、id 不符 `^R\d+[a-z]?$`、id 重複、verify_by 不在集合、out_of_scope 非字串陣列、open_questions 格式錯（options 2–4 個、recommended 為有效索引、req_id 必須存在）。
@@ -96,8 +97,8 @@ export type Verdict = 'pass' | 'fail' | 'unsure'
 export interface ItemAnswer { single_condition: number; self_contained: number; testable?: number }
 export interface Layer3 { status: 'ok' | 'skipped:no-key' | 'timeout' | 'partial-timeout' | 'error'; items: Record<string, ItemAnswer & { verdict: Verdict }> }
 export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; layer3: Layer3 }
-export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; open_questions: OpenQuestion[]; checks: Checks }
-export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; open_questions?: OpenQuestion[] }
+export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
+export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions?: OpenQuestion[] }
 
 export function validateSpec(input: unknown): { ok: true; value: SpecInput } | { ok: false; errors: string[] }
 export function flagSuspicious(text: string): string[]
@@ -106,7 +107,6 @@ export function parseItemAnswer(text: string, verifyBy: VerifyBy): ItemAnswer | 
 export function judgeItem(a: ItemAnswer): Verdict
 export function roundState(prev: Checks | undefined, agentKey: string): { round: number; revision: number; decision: 'write' | 'write-final' | 'reject'; askAllowed: boolean }
 export function formatReport(spec: Spec, state: { decision: 'write' | 'write-final'; askAllowed: boolean }): string
-export function pickActiveSpec(files: { name: string; text: string }[]): Spec | null
 export function makeSpecId(now: Date, slug: string, existing: Set<string>): string
 export function isGuardedSpecPath(realPath: string, toplevel: string): boolean
 ```

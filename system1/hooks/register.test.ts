@@ -429,9 +429,12 @@ test('submit_plan 帶不存在的 spec_id：不寫檔', async ($, on) => {
   expect(textOf(r)).toContain('找不到')
 })
 
-test('confirm_plan 確認：confirmed、confirmed_at、base_commit，並把舊 confirmed 標 superseded', async ($, on) => {
-  const old = { schema: 1, id: 'old-1', status: 'confirmed', confirmed_at: '2026-01-01T00:00:00.000Z', requirements: [], checks: {} }
-  const w = world(on, { files: { [`${SPECS}/old-1.json`]: JSON.stringify(old) } })
+const oldSpec = (id: string) =>
+  JSON.stringify({ schema: 1, id, status: 'confirmed', confirmed_at: '2026-01-01T00:00:00.000Z', requirements: [], checks: {} })
+const lastSpecPath = (w: World) => w.writes.filter(p => p.startsWith(SPECS + '/')).at(-1)!
+
+test('confirm_plan 確認：confirmed、confirmed_at、base_commit；沒有 supersedes 時其他 confirmed 維持不變', async ($, on) => {
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: oldSpec('old-1') } })
   await $.tool.call(plan() as any)
   const p = specPath(w)
   const id = readJson(w, p).id
@@ -440,10 +443,90 @@ test('confirm_plan 確認：confirmed、confirmed_at、base_commit，並把舊 c
   expect(spec.status).toBe('confirmed')
   expect(spec.confirmed_at).toMatch(/^\d{4}-/)
   expect(spec.base_commit).toBe('abc123')
-  expect(readJson(w, `${SPECS}/old-1.json`).status).toBe('superseded')
+  expect(w.files.get(`${SPECS}/old-1.json`)).toBe(oldSpec('old-1'))
   expect(w.asked[0]).toContain('共 2 條')
   expect(w.asked[0]).toContain('0 個未解問題')
   expect(textOf(r)).toContain('abc123')
+  expect(textOf(r)).not.toContain('已標 superseded')
+})
+
+test('confirm_plan：連續確認兩份並存的規格，兩份都是 confirmed', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan({ slug: 'mac-side' }) as any)
+  const a = lastSpecPath(w)
+  await $.tool.call(plan({ slug: 'cloud-side' }) as any)
+  const b = lastSpecPath(w)
+  expect(a).not.toBe(b)
+  await $.tool.call({ tool: CONFIRM, spec_id: readJson(w, a).id } as any)
+  await $.tool.call({ tool: CONFIRM, spec_id: readJson(w, b).id } as any)
+  expect(readJson(w, a).status).toBe('confirmed')
+  expect(readJson(w, b).status).toBe('confirmed')
+})
+
+test('confirm_plan：只把 supersedes 列出的規格標 superseded，略過不存在與 id 不符者', async ($, on) => {
+  const mismatch = JSON.stringify({ ...JSON.parse(oldSpec('other-id')) })
+  const w = world(on, {
+    files: {
+      [`${SPECS}/old-1.json`]: oldSpec('old-1'),
+      [`${SPECS}/keep-1.json`]: oldSpec('keep-1'),
+      [`${SPECS}/mis.json`]: mismatch,
+    },
+  })
+  await $.tool.call(plan({ supersedes: ['old-1', 'nope-9', 'mis', '../x'] }) as any)
+  const p = specPath(w)
+  const id = readJson(w, p).id
+  expect(readJson(w, p).supersedes).toEqual(['old-1', 'nope-9', 'mis', '../x'])
+  const r = await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  expect(readJson(w, p).status).toBe('confirmed')
+  expect(readJson(w, `${SPECS}/old-1.json`).status).toBe('superseded')
+  expect(w.files.get(`${SPECS}/keep-1.json`)).toBe(oldSpec('keep-1'))
+  expect(w.files.get(`${SPECS}/mis.json`)).toBe(mismatch)
+  expect(w.writes.some(x => x.includes('..') || x.endsWith('/nope-9.json'))).toBe(false)
+  expect(textOf(r)).toContain('已標 superseded：old-1')
+  expect(w.asked[0]).toContain('old-1')
+  expect(textOf(r)).not.toContain('nope-9')
+})
+
+test('submit_plan 重派：不帶 supersedes 保留原值，帶 [] 則清空', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan({ supersedes: ['old-1'] }) as any)
+  const p = specPath(w)
+  const id = readJson(w, p).id
+  await $.tool.call(plan({ spec_id: id }) as any)
+  expect(readJson(w, p).supersedes).toEqual(['old-1'])
+  await $.tool.call(plan({ spec_id: id, supersedes: [] }) as any)
+  expect(readJson(w, p).supersedes).toEqual([])
+})
+
+test('confirm_plan：列出的舊規格已是 superseded → 不重寫、回傳不含「已標 superseded」', async ($, on) => {
+  const done = JSON.stringify({ ...JSON.parse(oldSpec('old-1')), status: 'superseded' })
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: done } })
+  await $.tool.call(plan({ supersedes: ['old-1'] }) as any)
+  const p = specPath(w)
+  const before = w.writes.length
+  const r = await $.tool.call({ tool: CONFIRM, spec_id: readJson(w, p).id } as any)
+  expect(w.files.get(`${SPECS}/old-1.json`)).toBe(done)
+  expect(w.writes.slice(before).some(x => x.endsWith('/old-1.json'))).toBe(false)
+  expect(textOf(r)).not.toContain('已標 superseded')
+})
+
+test('confirm_plan：列出的舊規格是 draft → 標 superseded', async ($, on) => {
+  const w = world(on, { files: { [`${SPECS}/old-1.json`]: JSON.stringify({ ...JSON.parse(oldSpec('old-1')), status: 'draft' }) } })
+  await $.tool.call(plan({ supersedes: ['old-1'] }) as any)
+  const p = specPath(w)
+  await $.tool.call({ tool: CONFIRM, spec_id: readJson(w, p).id } as any)
+  expect(readJson(w, `${SPECS}/old-1.json`).status).toBe('superseded')
+})
+
+test('confirm_plan：supersedes 含自己 id → 自己仍為 confirmed', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const id = readJson(w, p).id
+  await $.tool.call(plan({ spec_id: id, supersedes: [id] }) as any)
+  const r = await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  expect(readJson(w, p).status).toBe('confirmed')
+  expect(textOf(r)).not.toContain('已標 superseded')
 })
 
 for (const [answer, label] of [['取消', '取消'], ['修改', '修改'], ['把 R2 拆開', '修改（Other 輸入）']] as const) {

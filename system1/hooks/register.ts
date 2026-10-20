@@ -129,6 +129,7 @@ const SUBMIT_SCHEMA = {
       },
     },
     out_of_scope: { type: 'array', items: { type: 'string' } },
+    supersedes: { type: 'array', items: { type: 'string' }, description: '本規格取代的舊規格 spec id；簡報寫明取代哪份舊規格時才填' },
     open_questions: {
       type: 'array',
       items: {
@@ -304,7 +305,7 @@ export const register: Register = on => {
     try {
       await $.tool.register({
         name: 'confirm_plan',
-        description: '請使用者確認規格（spec_id）。確認後該規格才生效；只在拆題流程最後由主 session 呼叫。',
+        description: '請使用者確認規格（spec_id）。確認後規格狀態改為 confirmed；只在拆題流程最後由主 session 呼叫。',
         inputSchema: CONFIRM_SCHEMA,
         isDeferred: false,
       })
@@ -338,6 +339,7 @@ export const register: Register = on => {
       intent: e.intent,
       requirements: e.requirements,
       out_of_scope: e.out_of_scope,
+      supersedes: e.supersedes,
       open_questions: e.open_questions,
     }
     const v = validateSpec(input)
@@ -382,6 +384,8 @@ export const register: Register = on => {
       open_questions: v.value.open_questions ?? [],
       checks,
     }
+    const supersedes = v.value.supersedes ?? prev?.supersedes
+    if (supersedes !== undefined) spec.supersedes = supersedes
     if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
     await writeSpec($, root, id, spec)
     const report = formatReport(spec, { decision: st.decision, askAllowed: st.askAllowed })
@@ -401,7 +405,9 @@ export const register: Register = on => {
     const flagged = spec.requirements.filter(
       r => (spec.checks.layer2[r.id]?.length ?? 0) > 0 || (spec.checks.layer3.items[r.id] && spec.checks.layer3.items[r.id]!.verdict !== 'pass'),
     ).length
-    const q = `規格 ${id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題，是否確認？`
+    const sups = Array.isArray(spec.supersedes) ? spec.supersedes.filter((x): x is string => typeof x === 'string') : []
+    const sup = sups.length ? `，將取代 ${sups.join('、')}` : ''
+    const q = `規格 ${id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題${sup}，是否確認？`
     const before = spec.checks
     let ans: string
     try {
@@ -435,18 +441,21 @@ export const register: Register = on => {
       ...(base ? { base_commit: base } : {}),
     }
     await writeSpec($, root, id, confirmed)
-    // 盡力把其他 confirmed 標成 superseded；生效規則不依賴它
-    for (const f of await listSpecFiles($, root)) {
-      const fileId = f.name.replace(/\.json$/, '')
-      const other = parseSpec(f.text, fileId)
-      if (!other || fileId === id || other.status !== 'confirmed') continue
+    // 只標本規格明確宣告取代的舊規格；superseded 只是標記，沒有程式依它判斷
+    const marked: string[] = []
+    for (const oldId of sups) {
+      if (!SPEC_ID_RE.test(oldId) || oldId === id) continue
+      const old = await readSpec($, root, oldId)
+      if (!old || old.status === 'superseded') continue
       try {
-        await writeSpec($, root, fileId, { ...other, status: 'superseded' })
+        await writeSpec($, root, oldId, { ...old, status: 'superseded' })
+        marked.push(oldId)
       } catch {
         // 略過
       }
     }
-    return textResult(`已確認規格 ${id}\n路徑：${specsDir(root)}/${id}.json\nbase_commit：${base ?? '（無）'}\n實作從使用者下一個指令開始。`)
+    const markedLine = marked.length ? `\n已標 superseded：${marked.join('、')}` : ''
+    return textResult(`已確認規格 ${id}\n路徑：${specsDir(root)}/${id}.json\nbase_commit：${base ?? '（無）'}${markedLine}\n實作從使用者下一個指令開始。`)
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'confirm_plan 內部錯誤，規格狀態未變。' }))
 
   // 寫入防護：規格檔只能經 submit_plan 修改

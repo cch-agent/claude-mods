@@ -10,8 +10,8 @@ export type Verdict = 'pass' | 'fail' | 'unsure'
 export interface ItemAnswer { single_condition: number; self_contained: number; testable?: number }
 export interface Layer3 { status: 'ok' | 'skipped:no-key' | 'timeout' | 'partial-timeout' | 'error'; items: Record<string, ItemAnswer & { verdict: Verdict }> }
 export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; layer3: Layer3 }
-export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; open_questions: OpenQuestion[]; checks: Checks }
-export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; open_questions?: OpenQuestion[] }
+export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
+export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions?: OpenQuestion[] }
 
 const VERIFY_BY = ['test', 'jev', 'agent']
 const REQ_ID = /^R\d+[a-z]?$/
@@ -46,6 +46,7 @@ export function validateSpec(input: unknown): { ok: true; value: SpecInput } | {
   }
 
   if (!Array.isArray(input.out_of_scope) || !input.out_of_scope.every(isStr)) errors.push('out_of_scope 須為字串陣列')
+  if (input.supersedes !== undefined && (!Array.isArray(input.supersedes) || !input.supersedes.every(isStr))) errors.push('supersedes 須為字串陣列')
 
   const oqs: OpenQuestion[] = []
   if (input.open_questions !== undefined) {
@@ -82,6 +83,7 @@ export function validateSpec(input: unknown): { ok: true; value: SpecInput } | {
     open_questions: oqs,
   }
   if (isStr(input.spec_id)) value.spec_id = input.spec_id
+  if (input.supersedes !== undefined) value.supersedes = input.supersedes as string[]
   return { ok: true, value }
 }
 
@@ -232,28 +234,6 @@ export function formatReport(spec: Spec, state: { decision: 'write' | 'write-fin
   else lines.push('寫法問題自行重寫後帶 spec_id 再送出；需求問題列入 open_questions 並保留原條目')
   if (!state.askAllowed) lines.push('不再提問，剩下的問題留在 open_questions，直接交 confirm')
   return lines.join('\n')
-}
-
-/** 目前生效的規格：status 為 confirmed 中 confirmed_at 最新者，同時間取 id 字典序較大者。 */
-export function pickActiveSpec(files: { name: string; text: string }[]): Spec | null {
-  let best: Spec | null = null
-  for (const f of files) {
-    let spec: Spec
-    try {
-      spec = JSON.parse(f.text) as Spec
-    } catch {
-      continue
-    }
-    if (!isObj(spec) || spec.schema !== 1 || spec.status !== 'confirmed') continue
-    if (!best) {
-      best = spec
-      continue
-    }
-    const a = spec.confirmed_at ?? ''
-    const b = best.confirmed_at ?? ''
-    if (a > b || (a === b && String(spec.id) > String(best.id))) best = spec
-  }
-  return best
 }
 
 /** `YYYYMMDD-HHMM-<slug>`（UTC）；slug 清理為 [a-z0-9-]，撞名加 -2、-3。 */

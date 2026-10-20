@@ -8,7 +8,6 @@ import {
   judgeItem,
   roundState,
   formatReport,
-  pickActiveSpec,
   makeSpecId,
   isGuardedSpecPath,
   type Checks,
@@ -242,38 +241,6 @@ test('formatReport：鎖住 planner 判斷結束用的關鍵字', () => {
   expect(formatReport(asked, { decision: 'write', askAllowed: true })).toContain('全部通過')
   expect(formatReport(spec(), { decision: 'write-final', askAllowed: true })).toContain('已達重寫上限')
   expect(formatReport(spec(), { decision: 'write', askAllowed: false })).toContain('不再提問')
-})
-
-const file = (name: string, o: Record<string, unknown>) => ({ name, text: JSON.stringify({ ...spec(), ...o }) })
-
-test('pickActiveSpec：挑最新 confirmed', () => {
-  expect(pickActiveSpec([])).toBe(null)
-  expect(pickActiveSpec([file('a.json', { status: 'draft' })])).toBe(null)
-  const r = pickActiveSpec([
-    file('a.json', { id: 'a', status: 'confirmed', confirmed_at: '2026-10-01T00:00:00Z' }),
-    file('b.json', { id: 'b', status: 'confirmed', confirmed_at: '2026-10-02T00:00:00Z' }),
-    file('c.json', { id: 'c', status: 'draft', confirmed_at: '2026-10-09T00:00:00Z' }),
-    file('d.json', { id: 'd', status: 'superseded', confirmed_at: '2026-10-09T00:00:00Z' }),
-  ])
-  expect(r?.id).toBe('b')
-})
-
-test('pickActiveSpec：壞 JSON、schema≠1、同時間取 id 大者', () => {
-  const t = '2026-10-05T00:00:00Z'
-  const r = pickActiveSpec([
-    { name: 'bad.json', text: '{oops' },
-    { name: 'null.json', text: 'null' },
-    file('s2.json', { id: 'zzz', schema: 2, status: 'confirmed', confirmed_at: '2026-12-01T00:00:00Z' }),
-    file('a.json', { id: 'a-1', status: 'confirmed', confirmed_at: t }),
-    file('b.json', { id: 'b-1', status: 'confirmed', confirmed_at: t }),
-  ])
-  expect(r?.id).toBe('b-1')
-  // 順序無關
-  const r2 = pickActiveSpec([
-    file('b.json', { id: 'b-1', status: 'confirmed', confirmed_at: t }),
-    file('a.json', { id: 'a-1', status: 'confirmed', confirmed_at: t }),
-  ])
-  expect(r2?.id).toBe('b-1')
 })
 
 test('makeSpecId：格式、清理 slug、撞名', () => {
