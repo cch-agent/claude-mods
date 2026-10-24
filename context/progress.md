@@ -1,5 +1,9 @@
 # my-mods 進度與決策
 
+## 2026-10-24（system1 0.4.1：planner 改收簡報路徑）
+- 拆題第 3 步派 `system1:planner` 時，prompt 改為簡報檔路徑（`context/briefs/<檔名>.md`），planner 自己 Read 全文；重派附 spec_id，使用者新答案先併入簡報檔。起因：pikachu 2026-10-23 retro——整份簡報貼進 prompt 兩次，且曾誤送佔位文字。也縮短 system1 選 model 時送往 TypeSafe 的 prompt。
+- 測試需 Claude Code mod 測試環境（`claude-code/testing`），本機 bun 無法執行；改動只動字串，以 bun 載入 prompts.ts、build register.ts 確認語法。
+
 ## 2026-10-20（移除 ship）
 - 使用者決定移除 `ship` plugin（`/ship`）：刪除 `ship/`、marketplace.json 條目與 README 說明；下方歷史紀錄保留原樣。
 

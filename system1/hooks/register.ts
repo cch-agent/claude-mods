@@ -317,7 +317,7 @@ export const register: Register = on => {
     try {
       await $.agent.register({
         name: 'planner',
-        description: '把需求簡報拆成原子、可驗證的規格條目並送出檢查（grilling 收尾拆題時使用，傳入需求簡報全文）。',
+        description: '把需求簡報拆成原子、可驗證的規格條目並送出檢查（grilling 收尾拆題時使用，傳入需求簡報路徑）。',
         prompt: PLANNER_PROMPT,
         tools: ['Read', 'Bash', SUBMIT],
         model: 'opus',
