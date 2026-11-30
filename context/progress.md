@@ -1,11 +1,13 @@
 # my-mods 進度與決策
 
-## 2026-11-30（system1：決定以 Codex 冷讀取代 Jev，規格待確認）
+## 2026-11-30（system1：決定以 Codex 冷讀取代 Jev）
 - 調查 pikachu／handy-coach／law 的規格紀錄：Jev 三題檢查價值低（3 輪重寫不收斂、confirmed 條目約 2/3 未通過仍放行、抽查 fail 多為誤判），model 改寫無證據。決策見 `docs/adr/0001-codex-cold-read-replaces-jev.md`；用語見 `GLOSSARY.md`。
 - 需求簡報 `context/briefs/20261130-codex-cold-read.md`；規格 `context/specs/20261130-0857-codex-cold-read-replaces-jev.json`（68 條，2026-11-30 confirmed，base_commit c7cb9c9）。
 - 下一步：派 sonnet 實作（依全域 CLAUDE.md：實作一律 sonnet）。
-- 另一份簡報（實作前 opus subagent 與 Codex 討論架構）尚未寫，先用 /prototype 驗證可行性。
-- 已查證：codex-cli 0.172.0 以 ChatGPT 登入；`codex exec` 有 `-s read-only`、`--output-schema`、`-o`、`resume`；無 `mcp-server` 子指令；mod runtime 無執行外部程式的 API，故由主 session 以 Bash 呼叫。
+- 另一份簡報（實作前 opus subagent 與 Codex 討論架構）尚未寫；可行性已由下方 prototype 驗證。
+- 已查證：codex-cli 0.172.0 以 ChatGPT 登入；`codex exec` 有 `-s read-only`、`--output-schema`、`-o`、`resume`；無 `mcp-server` 子指令。
+- 2026-11-30 prototype（分支 `prototype/codex-arch-discussion`，README 有結論）：主 session 主持 opus subagent 與 Codex 討論架構可行且有價值，2 輪收斂。架構提案 `system1/prototype-arch-discuss/proposal.md`（在該分支）可直接作為冷讀規格的實作設計。
+- 待修正（prototype 發現）：簡報限制 4「mod 無法執行外部程式」錯誤（register.ts 已用 `$.process.run`）；R45 每次重派 planner 輪數歸零，5 輪上限可被繞過，需使用者決定；`codex exec` 必加 `< /dev/null`。
 
 ## 2026-10-24（system1 0.4.1：planner 改收簡報路徑）
 - 拆題第 3 步派 `system1:planner` 時，prompt 改為簡報檔路徑（`context/briefs/<檔名>.md`），planner 自己 Read 全文；重派附 spec_id，使用者新答案先併入簡報檔。起因：pikachu 2026-10-23 retro——整份簡報貼進 prompt 兩次，且曾誤送佔位文字。也縮短 system1 選 model 時送往 TypeSafe 的 prompt。
