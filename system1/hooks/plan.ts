@@ -12,10 +12,10 @@ export interface Checks { round: number; revision: number; agent: string; layer2
 export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
 export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions?: OpenQuestion[] }
 
-const VERIFY_BY = ['test', 'diff', 'agent']
+export const VERIFY_BY = ['test', 'diff', 'agent']
 // 舊規格檔的 verify_by 'jev' 視為 'diff'（只在 validateSpec 正規化，讀檔不動）
 const LEGACY: Record<string, VerifyBy> = { jev: 'diff' }
-const DISPOSITIONS = ['edit_brief', 'replan', 'rebut']
+export const DISPOSITIONS = ['edit_brief', 'replan', 'rebut']
 const REQ_ID = /^R\d+[a-z]?$/
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
