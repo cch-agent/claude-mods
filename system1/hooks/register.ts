@@ -1,6 +1,8 @@
 import type { Register } from 'claude-code'
 
 import {
+  DISPOSITIONS,
+  VERIFY_BY,
   appendColdRead,
   flagSuspicious,
   formatReport,
@@ -35,7 +37,7 @@ const SUBMIT_SCHEMA = {
         properties: {
           id: { type: 'string', description: 'R1、R2…（可加一個小寫字母後綴）' },
           text: { type: 'string' },
-          verify_by: { type: 'string', enum: ['test', 'diff', 'agent'] },
+          verify_by: { type: 'string', enum: [...VERIFY_BY] },
         },
         required: ['id', 'text', 'verify_by'],
       },
@@ -80,7 +82,7 @@ const RECORD_SCHEMA = {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Codex 的意見' },
-          disposition: { type: 'string', enum: ['edit_brief', 'replan', 'rebut'] },
+          disposition: { type: 'string', enum: [...DISPOSITIONS] },
           reason: { type: 'string', description: '處置理由' },
         },
         required: ['text', 'disposition', 'reason'],
