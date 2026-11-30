@@ -1,3 +1,4 @@
+> 已部分被 [ADR 0001](../docs/adr/0001-codex-cold-read-replaces-jev.md)（docs/adr/0001-codex-cold-read-replaces-jev.md）取代：檢查改由 Codex 冷讀，不再用 Jev。
 # system1 第 2 階段設計：grilling 收尾拆題 → 規格檔
 
 已與使用者定案（2026-10-13）。實作 agent 以本文件為準。

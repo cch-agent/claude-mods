@@ -1,110 +1,24 @@
 import type { Register } from 'claude-code'
 
 import {
-  MAX_ITEMS,
-  buildItemRequest,
+  DISPOSITIONS,
+  VERIFY_BY,
+  appendColdRead,
   flagSuspicious,
   formatReport,
   isGuardedSpecPath,
-  judgeItem,
   makeSpecId,
-  parseItemAnswer,
   roundState,
+  validateColdRead,
   validateSpec,
   type Checks,
-  type Layer3,
   type Spec,
 } from './plan'
 import { PLANNER_PROMPT, SPEC_TAIL } from './prompts'
 
-export type Model = 'opus' | 'sonnet' | 'haiku'
-export type QuestionId =
-  | 'needs_architecture'
-  | 'needs_deep_reasoning'
-  | 'design_settled'
-  | 'modifies_code'
-  | 'lookup_or_chore'
-export type Nouls = Record<QuestionId, number>
-
-export const HIGH = 0.65
-export const LOW = 0.35
-export const API_URL = 'https://api.typesafe.ai/v1/systemone'
-export const TIMEOUT_MS = 3000
-export const PROMPT_LIMIT = 6000
-
-const QUESTION_TEXT: Record<QuestionId, string> = {
-  needs_architecture: '任務是否需要做架構設計，或在多個方案間做取捨決策？',
-  needs_deep_reasoning: '任務是否需要深度分析或多步推理才能完成？',
-  design_settled: '做法是否已定案，只需照著既定規格執行？',
-  modifies_code: '任務是否需要撰寫或修改程式碼、測試，或審查程式碼？',
-  lookup_or_chore: '任務是否只是查找資料、搜尋檔案、格式化輸出或重複性操作？',
-}
-const IDS = Object.keys(QUESTION_TEXT) as QuestionId[]
-
-const uncertain = (v: number) => v > LOW && v < HIGH
-
-/** 五題 Noul 答案 → model；null 代表不覆寫。判斷順序內只檢查該分支用到的題目是否落在不確定帶 (0.35, 0.65)。 */
-export function decideModel(n: Nouls): Model | null {
-  // opus 分支：max(needs_architecture, needs_deep_reasoning) 與 design_settled
-  const arch = Math.max(n.needs_architecture, n.needs_deep_reasoning)
-  if (uncertain(arch)) return null
-  if (arch >= HIGH) {
-    if (uncertain(n.design_settled)) return null
-    if (n.design_settled < HIGH) return 'opus'
-  }
-  // haiku 分支：lookup_or_chore 與 modifies_code
-  if (uncertain(n.lookup_or_chore)) return null
-  if (n.lookup_or_chore >= HIGH) {
-    if (uncertain(n.modifies_code)) return null
-    if (n.modifies_code <= LOW) return 'haiku'
-  }
-  // sonnet 分支：modifies_code 或 design_settled 明確為是
-  if (n.modifies_code >= HIGH || n.design_settled >= HIGH) return 'sonnet'
-  return null
-}
-
-export function buildRequest(description: string, prompt: string) {
-  const questions: Record<string, unknown> = {}
-  for (const id of IDS) {
-    questions[id] = {
-      type: 'noul',
-      instructions: { task: '`prompt`', question: QUESTION_TEXT[id] },
-    }
-  }
-  return {
-    model: 'jev-latest',
-    state: { description, prompt: prompt.slice(0, PROMPT_LIMIT) },
-    questions,
-  }
-}
-
-/** 解析 API 回應；任何欄位缺漏或格式不對回 null。 */
-export function parseNouls(text: string): Nouls | null {
-  try {
-    const answers = (JSON.parse(text) as { answers?: Record<string, { noul?: unknown }> }).answers
-    if (!answers || typeof answers !== 'object') return null
-    const out = {} as Nouls
-    for (const id of IDS) {
-      const v = answers[id]?.noul
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) return null
-      out[id] = v
-    }
-    return out
-  } catch {
-    return null
-  }
-}
-
-export function statusText(chosen: Model | null, original: string | undefined): string {
-  if (chosen === null) return `保留 ${original ?? '未指定'}`
-  return `${chosen}` + (chosen !== original ? `（原 ${original ?? '未指定'}）` : '')
-}
-
-
 const SUBMIT = 'mcp__system1__submit_plan'
 const CONFIRM = 'mcp__system1__confirm_plan'
-export const LAYER3_CONCURRENCY = 4
-export const LAYER3_TIMEOUT_MS = 8000
+const RECORD = 'mcp__system1__record_cold_read'
 const GUARDED_TOOLS = ['Write', 'Edit', 'NotebookEdit'] as const
 
 // skill 名稱（含 plugin 前綴）含 grill 或 plan 即視為需要收尾拆題的規格類 skill，不分大小寫
@@ -123,7 +37,7 @@ const SUBMIT_SCHEMA = {
         properties: {
           id: { type: 'string', description: 'R1、R2…（可加一個小寫字母後綴）' },
           text: { type: 'string' },
-          verify_by: { type: 'string', enum: ['test', 'jev', 'agent'] },
+          verify_by: { type: 'string', enum: [...VERIFY_BY] },
         },
         required: ['id', 'text', 'verify_by'],
       },
@@ -156,6 +70,41 @@ const CONFIRM_SCHEMA = {
   },
 }
 
+const RECORD_SCHEMA = {
+  type: 'object',
+  properties: {
+    spec_id: { type: 'string', description: '被冷讀的規格 id' },
+    round: { type: 'integer', description: '冷讀輪次（從 1 起）' },
+    comments: {
+      type: 'array',
+      description: 'Codex 本輪提出的意見與處置',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Codex 的意見' },
+          disposition: { type: 'string', enum: [...DISPOSITIONS] },
+          reason: { type: 'string', description: '處置理由' },
+        },
+        required: ['text', 'disposition', 'reason'],
+      },
+    },
+    unresolved: {
+      type: 'array',
+      description: '本輪結束仍未達成同意的項目，附雙方論點',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          codex_argument: { type: 'string' },
+          claude_argument: { type: 'string' },
+        },
+        required: ['text', 'codex_argument', 'claude_argument'],
+      },
+    },
+  },
+  required: ['spec_id', 'round', 'comments', 'unresolved'],
+}
+
 const SPEC_ID_RE = /^[A-Za-z0-9-]+$/
 
 /** 不信任檔案內容的 id：必須合法且等於檔名（去 .json），否則視為無效。 */
@@ -180,6 +129,15 @@ const getRoot = ($: any, st: State): Promise<string> =>
     }
     return $.session.cwd()
   })())
+
+// 全域寫入序列：所有「讀 → 改 → 寫」規格檔的段落依序執行，避免過期副本覆蓋別人剛寫的內容。
+// 不可包 $.ui.ask（等使用者時不能卡住其他寫入）；不可巢狀呼叫自己。
+let specWriteTail: Promise<unknown> = Promise.resolve()
+const withSpecWrite = <T>(fn: () => Promise<T>): Promise<T> => {
+  const run = specWriteTail.then(fn, fn)
+  specWriteTail = run.catch(() => undefined)
+  return run
+}
 
 const specsDir = (root: string) => `${root}/context/specs`
 
@@ -213,58 +171,6 @@ const readSpec = async ($: any, root: string, id: string): Promise<Spec | null> 
 
 const writeSpec = ($: any, root: string, id: string, spec: Spec) =>
   $.fs.write(`${specsDir(root)}/${id}.json`, JSON.stringify({ ...spec, id }, null, 2) + '\n') as Promise<void>
-
-/** 第 3 層：每條一個請求，併發 4、總逾時 8 秒；失敗只降級，不拋錯。 */
-const runLayer3 = async ($: any, key: string | undefined, reqs: Spec['requirements'], signal: AbortSignal): Promise<Layer3> => {
-  if (!key) return { status: 'skipped:no-key', items: {} }
-  const sent = reqs.slice(0, MAX_ITEMS)
-  const items: Layer3['items'] = {}
-  let errors = 0
-  let stopped = false
-  let cursor = 0
-  const worker = async () => {
-    while (!stopped && cursor < sent.length) {
-      const req = sent[cursor++]!
-      try {
-        const r = await $.http.fetch(API_URL, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildItemRequest(req)),
-        })
-        const a = r.ok ? parseItemAnswer(r.text, req.verify_by) : null
-        if (stopped) return
-        if (a) items[req.id] = { ...a, verdict: judgeItem(a) }
-        else errors++
-      } catch {
-        if (!stopped) errors++ // 不記錄 headers／key
-      }
-    }
-  }
-  const abort = new AbortController()
-  const onStop = () => abort.abort()
-  if (signal.aborted) onStop()
-  else signal.addEventListener('abort', onStop)
-  try {
-    const all = Promise.all(Array.from({ length: Math.min(LAYER3_CONCURRENCY, sent.length) }, worker)).then(() => true)
-    const timeout = $.clock.sleep(LAYER3_TIMEOUT_MS, { signal: abort.signal }).then(
-      () => false,
-      () => false,
-    )
-    const finished = await Promise.race([all, timeout])
-    all.catch(() => {})
-    stopped = true
-    const got = Object.keys(items).length
-    const timedOut = !finished
-    if (got === sent.length) return { status: 'ok', items }
-    if (timedOut) return { status: got === 0 ? 'timeout' : 'partial-timeout', items }
-    return { status: 'error', items }
-  } finally {
-    stopped = true
-    abort.abort()
-    signal.removeEventListener('abort', onStop)
-  }
-}
-
 
 // 路徑落點：往上找第一個存在的祖先取 realPath，再接上不存在的剩餘段。
 // 剩餘段含 `..` 時回 'unsafe'（無法判斷落點，呼叫端視為受保護）；無法解析回 undefined。
@@ -315,6 +221,16 @@ export const register: Register = on => {
       // 略過
     }
     try {
+      await $.tool.register({
+        name: 'record_cold_read',
+        description: '記錄一輪 Codex 冷讀的意見、處置與未達成同意的項目，寫入規格的 checks.cold_read（只增不改）。主 session 每輪冷讀後呼叫。',
+        inputSchema: RECORD_SCHEMA,
+        isDeferred: false,
+      })
+    } catch {
+      // 略過
+    }
+    try {
       await $.agent.register({
         name: 'planner',
         description: '把需求簡報拆成原子、可驗證的規格條目並送出檢查（grilling 收尾拆題時使用，傳入需求簡報路徑）。',
@@ -347,53 +263,49 @@ export const register: Register = on => {
     const v = validateSpec(input)
     if (!v.ok) return textResult(`格式錯誤，未寫入：\n${v.errors.map(x => `- ${x}`).join('\n')}\n請修正後重送。`)
     const root = await getRoot($, state)
-    const files = await listSpecFiles($, root)
-    const existing = new Set(files.map(f => f.name.replace(/\.json$/, '')))
+    return withSpecWrite(async () => {
+      const files = await listSpecFiles($, root)
+      const existing = new Set(files.map(f => f.name.replace(/\.json$/, '')))
 
-    let prev: Spec | null = null
-    let id: string
-    if (v.value.spec_id !== undefined) {
-      if (!SPEC_ID_RE.test(v.value.spec_id)) return textResult('spec_id 格式不符，未寫入。')
-      prev = await readSpec($, root, v.value.spec_id)
-      if (!prev) return textResult(`找不到 spec_id ${v.value.spec_id}，未寫入。第一次送出請不要帶 spec_id。`)
-      id = v.value.spec_id
-    } else {
-      id = makeSpecId(new Date(await $.clock.now()), v.value.slug, existing)
-    }
+      let prev: Spec | null = null
+      let id: string
+      if (v.value.spec_id !== undefined) {
+        if (!SPEC_ID_RE.test(v.value.spec_id)) return textResult('spec_id 格式不符，未寫入。')
+        prev = await readSpec($, root, v.value.spec_id)
+        if (!prev) return textResult(`找不到 spec_id ${v.value.spec_id}，未寫入。第一次送出請不要帶 spec_id。`)
+        id = v.value.spec_id
+      } else {
+        id = makeSpecId(new Date(await $.clock.now()), v.value.slug, existing)
+      }
 
-    const agentKey: string = e.agentId ?? 'main'
-    const st = roundState(prev?.checks, agentKey)
-    if (st.decision === 'reject') {
-      const stop = !st.askAllowed || st.revision >= 4 ? '不再提問；' : ''
-      return textResult(`規格 ${id} 已達重寫上限（第 ${st.round} 輪、revision ${st.revision}），拒絕修改、未寫入。${stop}請回報 spec_id 與未通過條目。`)
-    }
+      const agentKey: string = e.agentId ?? 'main'
+      const st = roundState(prev?.checks, agentKey)
 
-    const layer2: Record<string, string[]> = {}
-    for (const r of v.value.requirements) layer2[r.id] = flagSuspicious(r.text)
-    const key = (await $.env.get('TYPESAFE_API_KEY')) as string | undefined
-    const layer3 = await runLayer3($, key, v.value.requirements, next.signal)
-    const checks: Checks = { round: st.round, revision: st.revision, agent: agentKey, layer2, layer3 }
+      const layer2: Record<string, string[]> = {}
+      for (const r of v.value.requirements) layer2[r.id] = flagSuspicious(r.text)
+      const checks: Checks = { round: st.round, revision: st.revision, agent: agentKey, layer2 }
+      if (prev?.checks.cold_read) checks.cold_read = prev.checks.cold_read // 冷讀紀錄只增不改，重送時帶過
 
-    // 狀態、時間、base_commit、checks 一律由 mod 決定；修改過的規格（含 confirmed）回到 draft
-    const spec: Spec = {
-      schema: 1,
-      id,
-      status: 'draft',
-      created_at: prev?.created_at ?? new Date(await $.clock.now()).toISOString(),
-      intent: v.value.intent,
-      requirements: v.value.requirements,
-      out_of_scope: v.value.out_of_scope,
-      open_questions: v.value.open_questions ?? [],
-      checks,
-    }
-    const supersedes = v.value.supersedes ?? prev?.supersedes
-    if (supersedes !== undefined) spec.supersedes = supersedes
-    if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
-    await writeSpec($, root, id, spec)
-    const report = formatReport(spec, { decision: st.decision, askAllowed: st.askAllowed })
-    state.written = { seq: state.written.seq + 1, id, report }
-    const note = v.value.requirements.length > MAX_ITEMS ? `\n註：超過 ${MAX_ITEMS} 條，後面的條目未送第 3 層檢查。` : ''
-    return textResult(report + note)
+      // 狀態、時間、base_commit、checks 一律由 mod 決定；修改過的規格（含 confirmed）回到 draft
+      const spec: Spec = {
+        schema: 1,
+        id,
+        status: 'draft',
+        created_at: prev?.created_at ?? new Date(await $.clock.now()).toISOString(),
+        intent: v.value.intent,
+        requirements: v.value.requirements,
+        out_of_scope: v.value.out_of_scope,
+        open_questions: v.value.open_questions ?? [],
+        checks,
+      }
+      const supersedes = v.value.supersedes ?? prev?.supersedes
+      if (supersedes !== undefined) spec.supersedes = supersedes
+      if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
+      await writeSpec($, root, id, spec)
+      const report = formatReport(spec)
+      state.written = { seq: state.written.seq + 1, id, report }
+      return textResult(report)
+    })
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'submit_plan 內部錯誤，未寫入。' }))
 
   on('tool.call', { tool: CONFIRM }, async ($, e: any, next) => {
@@ -431,12 +343,13 @@ export const register: Register = on => {
       `確認以下 ${targets.length} 份規格？\n` +
       targets
         .map(spec => {
-          const flagged = spec.requirements.filter(
-            r => (spec.checks.layer2[r.id]?.length ?? 0) > 0 || (spec.checks.layer3.items[r.id] && spec.checks.layer3.items[r.id]!.verdict !== 'pass'),
-          ).length
+          const flagged = spec.requirements.filter(r => (spec.checks.layer2?.[r.id]?.length ?? 0) > 0).length
           const sups = supList(spec)
           const sup = sups.length ? `，將取代 ${sups.join('、')}` : ''
-          return `- ${spec.id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題${sup}`
+          // 冷讀狀態只取對應本版（spec_round／spec_revision 等於目前 round／revision）的最後一筆
+          const cur = (spec.checks.cold_read ?? []).filter(c => c.spec_round === spec.checks.round && c.spec_revision === spec.checks.revision).at(-1)
+          const cold = cur ? `${cur.unresolved.length} 項冷讀未同意` : '尚無本版冷讀紀錄'
+          return `- ${spec.id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題，${cold}${sup}`
         })
         .join('\n')
     let ans: string
@@ -453,50 +366,72 @@ export const register: Register = on => {
       )
     }
 
-    // 詢問期間規格可能被改寫：逐份重讀，輪數／revision／agent 有變就整批不確認
-    const changed: string[] = []
-    for (const t of targets) {
-      const fresh = await readSpec($, root, t.id)
-      if (!fresh || fresh.checks.round !== t.checks.round || fresh.checks.revision !== t.checks.revision || fresh.checks.agent !== t.checks.agent) changed.push(t.id)
-    }
-    if (changed.length) return textResult(`規格 ${changed.join('、')} 已更新，請重新確認。`)
-    if (next.signal.aborted) return textResult('呼叫已中斷，規格狀態未變。')
-    let base: string | undefined
-    try {
-      const r = await $.process.run(['git', 'rev-parse', 'HEAD'], { cwd: root })
-      if (r.exitCode === 0 && r.stdout.trim()) base = r.stdout.trim()
-    } catch {
-      // 無 git 時不記 base_commit
-    }
-    const confirmedAt = new Date(await $.clock.now()).toISOString()
-    const done: Spec[] = []
-    const paths: string[] = []
-    for (const t of targets) {
+    // 詢問之後的讀改寫整段在寫入序列內：git／clock 先於最終重讀，寫回用 fresh，避免蓋掉詢問期間寫入的 cold_read
+    return withSpecWrite(async () => {
+      let base: string | undefined
       try {
-        await writeSpec($, root, t.id, { ...t, status: 'confirmed', confirmed_at: confirmedAt, ...(base ? { base_commit: base } : {}) })
-        done.push(t)
-        paths.push(`${t.id}：${specsDir(root)}/${t.id}.json`)
+        const r = await $.process.run(['git', 'rev-parse', 'HEAD'], { cwd: root })
+        if (r.exitCode === 0 && r.stdout.trim()) base = r.stdout.trim()
       } catch {
-        skipped.push({ id: t.id, why: '寫入失敗' })
+        // 無 git 時不記 base_commit
       }
-    }
-    // 只標本次確認成功的規格明確宣告取代的舊規格，排除本批 id；superseded 只是標記，沒有程式依它判斷
-    const batch = new Set(ids)
-    const olds = [...new Set(done.flatMap(supList))].filter(x => !batch.has(x))
-    const marked: string[] = []
-    for (const oldId of olds) {
-      try {
-        if (!SPEC_ID_RE.test(oldId)) continue
-        const old = await readSpec($, root, oldId)
-        if (!old || old.status === 'superseded') continue
-        await writeSpec($, root, oldId, { ...old, status: 'superseded' })
-        marked.push(oldId)
-      } catch {
-        // 略過
+      const confirmedAt = new Date(await $.clock.now()).toISOString()
+      // 詢問期間規格可能被改寫：逐份重讀，輪數／revision／agent 有變就整批不確認
+      const changed: string[] = []
+      const fresh: Spec[] = []
+      for (const t of targets) {
+        const f = await readSpec($, root, t.id)
+        if (!f || f.checks.round !== t.checks.round || f.checks.revision !== t.checks.revision || f.checks.agent !== t.checks.agent) changed.push(t.id)
+        else fresh.push(f)
       }
-    }
-    return textResult(summary(paths, marked, base).trimEnd())
+      if (changed.length) return textResult(`規格 ${changed.join('、')} 已更新，請重新確認。`)
+      if (next.signal.aborted) return textResult('呼叫已中斷，規格狀態未變。')
+      const done: Spec[] = []
+      const paths: string[] = []
+      for (const t of fresh) {
+        try {
+          await writeSpec($, root, t.id, { ...t, status: 'confirmed', confirmed_at: confirmedAt, ...(base ? { base_commit: base } : {}) })
+          done.push(t)
+          paths.push(`${t.id}：${specsDir(root)}/${t.id}.json`)
+        } catch {
+          skipped.push({ id: t.id, why: '寫入失敗' })
+        }
+      }
+      // 只標本次確認成功的規格明確宣告取代的舊規格，排除本批 id；superseded 只是標記，沒有程式依它判斷
+      const batch = new Set(ids)
+      const olds = [...new Set(done.flatMap(supList))].filter(x => !batch.has(x))
+      const marked: string[] = []
+      for (const oldId of olds) {
+        try {
+          if (!SPEC_ID_RE.test(oldId)) continue
+          const old = await readSpec($, root, oldId)
+          if (!old || old.status === 'superseded') continue
+          await writeSpec($, root, oldId, { ...old, status: 'superseded' })
+          marked.push(oldId)
+        } catch {
+          // 略過
+        }
+      }
+      return textResult(summary(paths, marked, base).trimEnd())
+    })
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'confirm_plan 內部錯誤，規格狀態未變。' }))
+
+  on('tool.call', { tool: RECORD }, async ($, e: any, next) => {
+    const v = validateColdRead({ spec_id: e.spec_id, round: e.round, comments: e.comments, unresolved: e.unresolved })
+    if (!v.ok) return textResult(`格式錯誤，未寫入：\n${v.errors.map(x => `- ${x}`).join('\n')}\n請修正後重送。`)
+    const { spec_id, ...input } = v.value
+    if (!SPEC_ID_RE.test(spec_id)) return textResult('spec_id 格式不符，未寫入。')
+    const root = await getRoot($, state)
+    return withSpecWrite(async () => {
+      const spec = await readSpec($, root, spec_id)
+      if (!spec) return textResult(`找不到 spec_id ${spec_id}，未寫入。`)
+      if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
+      const at = new Date(await $.clock.now()).toISOString()
+      const updated = appendColdRead(spec, input, at)
+      await writeSpec($, root, spec_id, updated)
+      return textResult(`已記錄 ${spec_id} 第 ${input.round} 輪冷讀（共 ${updated.checks.cold_read!.length} 筆）。`)
+    })
+  }).catch(($, e, next) => (next.called ? next(e) : { result: 'record_cold_read 內部錯誤，未寫入。' }))
 
   // 寫入防護：規格檔只能經 submit_plan 修改
   for (const tool of GUARDED_TOOLS) {
@@ -534,7 +469,7 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     if (e.subagent_type === 'fork') return next(e)
-    // 本 plugin 自己的 agent：不打 Jev、不改 model；planner 回來後附上最新規格摘要
+    // 本 plugin 自己的 agent：planner 回來後附上最新規格摘要
     if (typeof e.subagent_type === 'string' && e.subagent_type.startsWith('system1:')) {
       const before = state.written.seq
       const res = await next(e)
@@ -544,39 +479,6 @@ export const register: Register = on => {
       }
       return res
     }
-    const key = await $.env.get('TYPESAFE_API_KEY')
-    if (!key) return next(e)
-
-    let chosen: Model | null = null
-    const abort = new AbortController()
-    // 使用者中斷（next.signal）時，逾時等待一起結束；fetch 本身無法取消，只是不再等它
-    const onStop = () => abort.abort()
-    if (next.signal.aborted) onStop()
-    else next.signal.addEventListener('abort', onStop)
-    try {
-      const body = JSON.stringify(buildRequest(e.description, e.prompt))
-      const call = $.http
-        .fetch(API_URL, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-          body,
-        })
-        .then(r => (r.ok ? parseNouls(r.text) : null))
-      const timeout = $.clock.sleep(TIMEOUT_MS, { signal: abort.signal }).then(
-        () => null,
-        () => null,
-      )
-      const nouls = await Promise.race([call, timeout])
-      call.catch(() => {})
-      if (nouls) chosen = decideModel(nouls)
-    } catch {
-      chosen = null // 不記錄 headers／key
-    } finally {
-      abort.abort()
-      next.signal.removeEventListener('abort', onStop)
-    }
-
-    $.ui.status(statusText(chosen, e.model))
-    return chosen ? next({ ...e, model: chosen }) : next(e)
+    return next(e)
   }).catch(($, e, next) => next(e))
 }
