@@ -1,0 +1,605 @@
+{
+  "schema": 1,
+  "id": "20261130-0857-codex-cold-read-replaces-jev",
+  "status": "confirmed",
+  "created_at": "2026-11-30T08:57:56.241Z",
+  "intent": "拿掉 system1 裡所有 TypeSafe Jev 的用途，規格品質改由主 session 呼叫 Codex（ChatGPT 訂閱登入，非 API）冷讀需求簡報與規格，並與 Codex 討論到雙方同意，或滿 5 輪後把未同意的項目交給使用者決定。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "`system1/hooks/plan.ts` 以 rg 搜 `buildItemRequest|parseItemAnswer|judgeItem` 結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R1b",
+      "text": "在 `system1/hooks/plan.ts` 以 rg 搜尋 `Layer3|MAX_ITEMS`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R2",
+      "text": "在 `system1/hooks/register.ts` 以 rg 搜尋 `runLayer3|LAYER3_`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R3",
+      "text": "在 `system1/hooks/register.ts` 以 rg 搜尋 `decideModel|buildRequest|parseNouls`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R3b",
+      "text": "在 `system1/hooks/register.ts` 以 rg 搜尋 `statusText|API_URL`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R4",
+      "text": "`system1/hooks/register.ts` 全文不含字串 `TYPESAFE_API_KEY`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R5",
+      "text": "`system1/hooks/register.ts` 全文不含字串 `api.typesafe.ai`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R6",
+      "text": "測試：Agent hook 收到 general-purpose、model 'haiku' 的呼叫 → 下游 model 為 'haiku'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R7",
+      "text": "測試：設 TYPESAFE_API_KEY，register.ts 的 Agent hook 收到 general-purpose 呼叫 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8",
+      "text": "測試：Agent hook 跑完曾寫入規格 X 的 `system1:planner` → 回傳文字含「system1 規格摘要（spec_id X）」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R9",
+      "text": "測試：submit_plan 送出 R1–R31 共 31 條合法條目 → 寫入的規格檔 requirements 有 31 筆",
+      "verify_by": "test"
+    },
+    {
+      "id": "R10",
+      "text": "測試：agentId 'a1' 對同一 spec_id 第 4 次呼叫 submit_plan → 規格檔 intent 為第 4 次送出的值",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11",
+      "text": "在 `system1/hooks/plan.ts` 以 rg 搜尋 `reject|write-final`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R11b",
+      "text": "在 `system1/hooks/plan.ts` 以 rg 搜尋 `askAllowed`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R11c",
+      "text": "在 `system1/hooks/register.ts` 以 rg 搜尋 `askAllowed`，結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R12",
+      "text": "測試：formatReport 收到 checks.layer2 為 {R1: []} 的規格 → 輸出不含「已達重寫上限」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12b",
+      "text": "測試：formatReport 收到 checks.layer2 為 {R1: []} 的規格 → 輸出不含「第 3 層」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13",
+      "text": "測試：formatReport 收到 checks.layer2 為 {R1: []}、open_questions 為 [] 的規格 → 輸出含「全部通過」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14",
+      "text": "測試：formatReport 收到 checks.layer2 {R1: ['long:81']}、open_questions [] → 不含「全部通過」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15",
+      "text": "測試：submit_plan 送出 R1 text 為 81 個「x」→ 寫入的規格檔 checks.layer2.R1 為 ['long:81']",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16",
+      "text": "測試：validateSpec 收到唯一條目 R1 的 verify_by 為 'diff' 的合法輸入 → ok 為 true",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17",
+      "text": "測試：validateSpec 收到 R1 verify_by 為 'jev' 的合法輸入 → 輸出 R1 的 verify_by 為 'diff'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18",
+      "text": "測試：validateSpec 收到 R1 verify_by 'foo' → errors 含「verify_by 須為 test／diff／agent」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19",
+      "text": "`register.ts` 的 SUBMIT_SCHEMA 中 verify_by 的 enum 為 ['test', 'diff', 'agent']",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R20",
+      "text": "測試：confirm_plan 處理含 checks.layer3 鍵的規格檔、使用者答「確認」→ 規格 status 為 confirmed",
+      "verify_by": "test"
+    },
+    {
+      "id": "R20b",
+      "text": "測試：confirm_plan 處理條目 verify_by 為 'jev' 的規格檔、使用者答「確認」→ status 為 confirmed",
+      "verify_by": "test"
+    },
+    {
+      "id": "R21",
+      "text": "測試：confirm_plan 處理 checks 無 layer3 鍵的規格檔、使用者答「確認」→ status 為 confirmed",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22",
+      "text": "`system1/hooks/prompts.ts` 的 PLANNER_PROMPT 全文不含字串 `jev`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R22b",
+      "text": "`system1/hooks/prompts.ts` 的 PLANNER_PROMPT 列出 verify_by 值 `test`、`diff`、`agent`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R23",
+      "text": "`system1/hooks/prompts.ts` 的 PLANNER_PROMPT 全文不含「已達重寫上限」",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R23b",
+      "text": "`system1/hooks/prompts.ts` 的 PLANNER_PROMPT 全文不含「不再提問」",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R24",
+      "text": "`system1/hooks/prompts.ts` 的 PLANNER_PROMPT 寫明：第 2 層標記各處理一次後即回報",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R25",
+      "text": "`system1/hooks/prompts.ts` 的 PLANNER_PROMPT 寫明：誤報的第 2 層標記可保留",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R26",
+      "text": "測試：觸發 session.start → `$.tool.register` 收到一次 name 為 'record_cold_read' 的呼叫",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27",
+      "text": "測試：record_cold_read 帶既有 spec_id、comments 一筆 text 'c1' → checks.cold_read 含 'c1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27b",
+      "text": "測試：record_cold_read 帶 unresolved 一筆 codex_argument 'u1' → cold_read 紀錄含 'u1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28",
+      "text": "record_cold_read 的 inputSchema 含 spec_id、round、comments、unresolved 四個欄位",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R28b",
+      "text": "record_cold_read 的 inputSchema 中 comments 每筆含 text、disposition、reason 三個欄位",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R28c",
+      "text": "record_cold_read 的 disposition enum 為 'edit_brief'、'replan'、'rebut'",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R28d",
+      "text": "record_cold_read 的 unresolved 每筆含 text、codex_argument、claude_argument",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R29",
+      "text": "測試：record_cold_read 帶不存在的 spec_id 'nope' → `$.fs.write` 呼叫 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30",
+      "text": "測試：confirm_plan 等 $.ui.ask 時對同規格呼叫 record_cold_read，再答「確認」→ status 為 confirmed",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31",
+      "text": "測試：checks.cold_read 含 'c1' 的規格以同 spec_id 重送 submit_plan → 新檔仍含 'c1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31b",
+      "text": "測試：重送規格後以 round 1 呼叫 record_cold_read 寫入 'c2' → checks.cold_read 含 'c1' 與 'c2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32",
+      "text": "讀 SPEC_TAIL：planner 回報沒有 open_questions 後先做冷讀討論，討論結束才呼叫 confirm_plan",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R33",
+      "text": "SPEC_TAIL 指示建一個空的暫存目錄，只放需求簡報與規格檔兩份副本",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R34",
+      "text": "SPEC_TAIL 指示在暫存目錄內用 Bash 執行 `codex exec -s read-only`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R35",
+      "text": "SPEC_TAIL 寫明 Codex 走 ChatGPT 訂閱登入，不使用 API key",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R36",
+      "text": "SPEC_TAIL 列出冷讀三項檢查：偏離本意、沒有 context 的 agent 會誤會、驗收條件模糊",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R37",
+      "text": "SPEC_TAIL 寫明偏離本意的兩種比對：簡報對簡報內附的使用者原話、規格對簡報",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R38",
+      "text": "SPEC_TAIL 寫明每條意見三選一：簡報問題自改簡報、規格問題重派 system1:planner、不同意則回覆理由",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R39",
+      "text": "讀 SPEC_TAIL：每次請 Codex 重審，Codex 都收得到前幾輪意見與主 session 回覆",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R40",
+      "text": "SPEC_TAIL 寫明冷讀討論最多 5 輪",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R41",
+      "text": "SPEC_TAIL 寫明第 5 輪後未同意的項目附雙方論點，列在確認清單最上方交使用者決定",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R42",
+      "text": "SPEC_TAIL 的確認清單排序為：未同意項目、第 2 層標記、其餘條目",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R43",
+      "text": "SPEC_TAIL 全文不含 `fail`、`unsure`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R44",
+      "text": "SPEC_TAIL 指示每輪討論後呼叫 `mcp__system1__record_cold_read` 寫入紀錄",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R45",
+      "text": "SPEC_TAIL 寫明規格經 planner 重新送出後，冷讀從第 1 輪重算",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R46",
+      "text": "測試：既有規格 checks.revision 為 3，新 agentId 以同 spec_id 呼叫 submit_plan → 回應不含「不再提問」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R47",
+      "text": "`system1/.claude-plugin/plugin.json` 的 version 為 `0.5.0`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R48",
+      "text": "`system1/.claude-plugin/plugin.json` 的 name 仍為 `system1`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R49",
+      "text": "`system1/.claude-plugin/plugin.json` 的 description 不分大小寫不含 `jev`、`typesafe`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R50",
+      "text": "repo 根目錄 README.md 的 system1 段落不分大小寫不含 `jev`、`typesafe`",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R51",
+      "text": "register.ts 仍以 name 'submit_plan'、'confirm_plan' 註冊兩個工具",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R52",
+      "text": "`system1/hooks/plan.test.ts` 以 rg 搜尋 `judgeItem|MAX_ITEMS|askAllowed` 結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R52b",
+      "text": "`system1/hooks/register.test.ts` 以 rg 搜尋 `runLayer3|decideModel|parseNouls` 結果為空",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R53",
+      "text": "`context/system1-phase2-design.md` 的 diff 只新增一行，沒有刪除或修改任何既有行",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R53b",
+      "text": "`context/system1-phase2-design.md` 第 1 行含「已部分被」與 ADR 0001 的路徑",
+      "verify_by": "jev"
+    }
+  ],
+  "out_of_scope": [
+    "實作前讓 opus subagent 與 Codex 討論架構（另寫一份簡報，先用 prototype 驗證）",
+    "plugin 改名",
+    "遷移 pikachu、handy-coach、law 的舊規格檔",
+    "Codex 冷讀之外的其他審查，例如實作後的 code review"
+  ],
+  "open_questions": [],
+  "checks": {
+    "round": 3,
+    "revision": 2,
+    "agent": "a892bf7a7699d10c4",
+    "layer2": {
+      "R1": [],
+      "R1b": [],
+      "R2": [],
+      "R3": [],
+      "R3b": [],
+      "R4": [],
+      "R5": [],
+      "R6": [],
+      "R7": [],
+      "R8": [],
+      "R9": [],
+      "R10": [],
+      "R11": [],
+      "R11b": [],
+      "R11c": [],
+      "R12": [],
+      "R12b": [],
+      "R13": [],
+      "R14": [],
+      "R15": [],
+      "R16": [],
+      "R17": [],
+      "R18": [],
+      "R19": [],
+      "R20": [],
+      "R20b": [],
+      "R21": [],
+      "R22": [],
+      "R22b": [],
+      "R23": [],
+      "R23b": [],
+      "R24": [],
+      "R25": [],
+      "R26": [],
+      "R27": [],
+      "R27b": [],
+      "R28": [],
+      "R28b": [],
+      "R28c": [],
+      "R28d": [],
+      "R29": [],
+      "R30": [],
+      "R31": [],
+      "R31b": [],
+      "R32": [],
+      "R33": [],
+      "R34": [],
+      "R35": [],
+      "R36": [],
+      "R37": [],
+      "R38": [],
+      "R39": [],
+      "R40": [],
+      "R41": [],
+      "R42": [],
+      "R43": [],
+      "R44": [],
+      "R45": [],
+      "R46": [],
+      "R47": [],
+      "R48": [],
+      "R49": [],
+      "R50": [],
+      "R51": [],
+      "R52": [],
+      "R52b": [],
+      "R53": [],
+      "R53b": []
+    },
+    "layer3": {
+      "status": "ok",
+      "items": {
+        "R1b": {
+          "single_condition": 0.81,
+          "self_contained": 0.76,
+          "verdict": "pass"
+        },
+        "R3": {
+          "single_condition": 0.78,
+          "self_contained": 0.76,
+          "verdict": "pass"
+        },
+        "R2": {
+          "single_condition": 0.85,
+          "self_contained": 0.8,
+          "verdict": "pass"
+        },
+        "R1": {
+          "single_condition": 0.81,
+          "self_contained": 0.81,
+          "verdict": "pass"
+        },
+        "R3b": {
+          "single_condition": 0.71,
+          "self_contained": 0.81,
+          "verdict": "pass"
+        },
+        "R6": {
+          "single_condition": 0.33,
+          "self_contained": 0.47,
+          "testable": 0.81,
+          "verdict": "fail"
+        },
+        "R4": {
+          "single_condition": 0.95,
+          "self_contained": 0.87,
+          "verdict": "pass"
+        },
+        "R5": {
+          "single_condition": 0.95,
+          "self_contained": 0.78,
+          "verdict": "pass"
+        },
+        "R9": {
+          "single_condition": 0.39,
+          "self_contained": 0.73,
+          "testable": 0.82,
+          "verdict": "unsure"
+        },
+        "R10": {
+          "single_condition": 0.73,
+          "self_contained": 0.53,
+          "testable": 0.65,
+          "verdict": "unsure"
+        },
+        "R7": {
+          "single_condition": 0.46,
+          "self_contained": 0.71,
+          "testable": 0.77,
+          "verdict": "unsure"
+        },
+        "R8": {
+          "single_condition": 0.18,
+          "self_contained": 0.52,
+          "testable": 0.58,
+          "verdict": "fail"
+        },
+        "R11": {
+          "single_condition": 0.85,
+          "self_contained": 0.8,
+          "verdict": "pass"
+        },
+        "R11c": {
+          "single_condition": 0.83,
+          "self_contained": 0.8,
+          "verdict": "pass"
+        },
+        "R12": {
+          "single_condition": 0.73,
+          "self_contained": 0.75,
+          "testable": 0.86,
+          "verdict": "pass"
+        },
+        "R11b": {
+          "single_condition": 0.84,
+          "self_contained": 0.82,
+          "verdict": "pass"
+        },
+        "R13": {
+          "single_condition": 0.64,
+          "self_contained": 0.84,
+          "testable": 0.9,
+          "verdict": "unsure"
+        },
+        "R14": {
+          "single_condition": 0.73,
+          "self_contained": 0.75,
+          "testable": 0.83,
+          "verdict": "pass"
+        },
+        "R12b": {
+          "single_condition": 0.74,
+          "self_contained": 0.77,
+          "testable": 0.82,
+          "verdict": "pass"
+        },
+        "R15": {
+          "single_condition": 0.55,
+          "self_contained": 0.79,
+          "testable": 0.92,
+          "verdict": "unsure"
+        },
+        "R17": {
+          "single_condition": 0.48,
+          "self_contained": 0.78,
+          "testable": 0.86,
+          "verdict": "unsure"
+        },
+        "R16": {
+          "single_condition": 0.52,
+          "self_contained": 0.41,
+          "testable": 0.84,
+          "verdict": "unsure"
+        },
+        "R18": {
+          "single_condition": 0.57,
+          "self_contained": 0.65,
+          "testable": 0.86,
+          "verdict": "unsure"
+        },
+        "R19": {
+          "single_condition": 0.71,
+          "self_contained": 0.82,
+          "verdict": "pass"
+        },
+        "R20": {
+          "single_condition": 0.36,
+          "self_contained": 0.65,
+          "testable": 0.87,
+          "verdict": "unsure"
+        },
+        "R20b": {
+          "single_condition": 0.49,
+          "self_contained": 0.7,
+          "testable": 0.9,
+          "verdict": "unsure"
+        },
+        "R21": {
+          "single_condition": 0.43,
+          "self_contained": 0.61,
+          "testable": 0.86,
+          "verdict": "unsure"
+        },
+        "R22": {
+          "single_condition": 0.95,
+          "self_contained": 0.87,
+          "verdict": "pass"
+        },
+        "R22b": {
+          "single_condition": 0.63,
+          "self_contained": 0.88,
+          "verdict": "unsure"
+        },
+        "R23": {
+          "single_condition": 0.92,
+          "self_contained": 0.84,
+          "verdict": "pass"
+        }
+      }
+    }
+  },
+  "supersedes": [],
+  "confirmed_at": "2026-11-30T09:22:03.536Z",
+  "base_commit": "c7cb9c90cd77bc7c21c223d1c463e1210cb199ea"
+}
