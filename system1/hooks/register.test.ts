@@ -1,180 +1,21 @@
 import { test, expect, mock } from 'claude-code/testing'
 
-import { decideModel, parseNouls, buildRequest, statusText, type Nouls } from './register'
+const OK_AGENT = { result: { agentId: 'a', content: [], totalToolUseCount: 0, totalDurationMs: 0, totalTokens: 0 } } as never
 
-const base: Nouls = {
-  needs_architecture: 0.1,
-  needs_deep_reasoning: 0.1,
-  design_settled: 0.1,
-  modifies_code: 0.1,
-  lookup_or_chore: 0.1,
-}
-const n = (o: Partial<Nouls>): Nouls => ({ ...base, ...o })
-
-test('decideModel：各分支', () => {
-  expect(decideModel(n({ needs_architecture: 0.9 }))).toBe('opus')
-  expect(decideModel(n({ needs_deep_reasoning: 0.8, modifies_code: 0.9 }))).toBe('opus')
-  // 架構高但已定案 → 不走 opus，落到 sonnet
-  expect(decideModel(n({ needs_architecture: 0.9, design_settled: 0.9, modifies_code: 0.9 }))).toBe('sonnet')
-  expect(decideModel(n({ lookup_or_chore: 0.9, modifies_code: 0.1 }))).toBe('haiku')
-  expect(decideModel(n({ lookup_or_chore: 0.9, modifies_code: 0.9 }))).toBe('sonnet')
-  expect(decideModel(n({ modifies_code: 0.9 }))).toBe('sonnet')
-  expect(decideModel(n({ design_settled: 0.9 }))).toBe('sonnet')
-  expect(decideModel(base)).toBe(null)
-})
-
-test('decideModel：邊界值與不確定帶', () => {
-  expect(decideModel(n({ needs_architecture: 0.65 }))).toBe('opus')
-  expect(decideModel(n({ needs_architecture: 0.5 }))).toBe(null)
-  expect(decideModel(n({ needs_architecture: 0.35 }))).toBe(null) // 0.35 非帶內，但不足以 opus；其餘皆低
-  expect(decideModel(n({ needs_architecture: 0.9, design_settled: 0.5 }))).toBe(null)
-  expect(decideModel(n({ lookup_or_chore: 0.5 }))).toBe(null)
-  expect(decideModel(n({ lookup_or_chore: 0.9, modifies_code: 0.5 }))).toBe(null)
-  expect(decideModel(n({ lookup_or_chore: 0.9, modifies_code: 0.35 }))).toBe('haiku')
-  expect(decideModel(n({ modifies_code: 0.5, design_settled: 0.5 }))).toBe(null)
-  // 保守設計：關鍵題在不確定帶就回 null，不往下走到 sonnet
-  expect(decideModel(n({ needs_architecture: 0.5, modifies_code: 0.9 }))).toBe(null)
-  expect(decideModel(n({ modifies_code: 0.5, design_settled: 0.9 }))).toBe('sonnet')
-})
-
-test('parseNouls / buildRequest / statusText', () => {
-  const ok = JSON.stringify({
-    answers: Object.fromEntries(Object.keys(base).map(k => [k, { type: 'noul', noul: 0.5 }])),
-  })
-  expect(parseNouls(ok)?.modifies_code).toBe(0.5)
-  expect(parseNouls('not json')).toBe(null)
-  expect(parseNouls(JSON.stringify({ answers: { modifies_code: { noul: 0.5 } } }))).toBe(null)
-  const req = buildRequest('d', 'x'.repeat(7000))
-  expect(req.model).toBe('jev-latest')
-  expect((req.state as { prompt: string }).prompt.length).toBe(6000)
-  expect(Object.keys(req.questions).sort()).toEqual(Object.keys(base).sort())
-  expect(JSON.stringify(req.questions)).toContain('`prompt`')
-  expect(statusText('opus', undefined)).toBe('opus（原 未指定）')
-  expect(statusText('sonnet', 'sonnet')).toBe('sonnet')
-  expect(statusText(null, 'haiku')).toBe('保留 haiku')
-  expect(statusText(null, undefined)).toBe('保留 未指定')
-})
-
-type Setup = {
-  key?: string
-  http?: 'ok' | 'error500' | 'badjson' | 'throw' | 'hang'
-  noul?: Partial<Nouls>
-}
-
-async function run($: any, on: any, setup: Setup, input: Record<string, unknown>, clock = mock.clock(on)) {
-  void clock
-  mock.env(on, setup.key ? { TYPESAFE_API_KEY: setup.key } : {})
-  const statuses: (string | undefined)[] = []
-  const requests: { url: string; init: any }[] = []
+test('Agent hook：一般 agent 的 model 原樣傳下游', async ($, on) => {
   let reached: any
-  on('ui.status', (_: unknown, e: any) => { statuses.push(e.text); return { value: undefined } as never })
-  on('http.fetch', (_: unknown, e: any) => {
-    requests.push(e)
-    const mode = setup.http ?? 'ok'
-    if (mode === 'throw') throw new Error('network down')
-    if (mode === 'hang') return new Promise(() => {}) as never
-    if (mode === 'error500') return { value: { status: 500, ok: false, headers: {}, text: 'x' } } as never
-    if (mode === 'badjson') return { value: { status: 200, ok: true, headers: {}, text: '{' } } as never
-    const o = { ...base, ...setup.noul }
-    const answers = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { type: 'noul', noul: v }]))
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers }) } } as never
-  })
-  on('tool.call', (_: unknown, e: any) => { reached = e; return { result: { agentId: 'a', content: [], totalToolUseCount: 0, totalDurationMs: 0, totalTokens: 0 } } as never })
-  const pending = $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', ...input })
-  return { pending, statuses, requests, reached: () => reached }
-}
-
-test('fork 略過：不查 API、不改 model', async ($, on) => {
-  const r = await run($, on, { key: 'k' }, { subagent_type: 'fork' })
-  await r.pending
-  expect(r.requests.length).toBe(0)
-  expect(r.reached().model).toBe(undefined)
-  expect(r.statuses.length).toBe(0)
-})
-
-test('無 key：不動', async ($, on) => {
-  const r = await run($, on, {}, { model: 'haiku' })
-  await r.pending
-  expect(r.requests.length).toBe(0)
-  expect(r.reached().model).toBe('haiku')
-})
-
-for (const mode of ['error500', 'badjson', 'throw'] as const) {
-  test(`API 失敗（${mode}）：不動並顯示保留`, async ($, on) => {
-    const r = await run($, on, { key: 'k', http: mode }, { model: 'haiku' })
-    await r.pending
-    expect(r.reached().model).toBe('haiku')
-    expect(r.statuses).toEqual(['保留 haiku'])
-  })
-}
-
-test('逾時 3 秒：不動', async ($, on) => {
-  const clock = mock.clock(on)
-  const r = await run($, on, { key: 'k', http: 'hang' }, {}, clock)
-  await clock.advance(3000)
-  await r.pending
-  expect(r.reached().model).toBe(undefined)
-  expect(r.statuses).toEqual(['保留 未指定'])
-})
-
-test('成功：改寫 model、顯示原值，且 key 只放 Authorization', async ($, on) => {
-  const r = await run($, on, { key: 'secret', noul: { needs_architecture: 0.9 } }, { model: 'sonnet' })
-  await r.pending
-  expect(r.reached().model).toBe('opus')
-  expect(r.statuses).toEqual(['opus（原 sonnet）'])
-  expect(r.requests[0]!.url).toBe('https://api.typesafe.ai/v1/systemone')
-  expect(r.requests[0]!.init.headers.Authorization).toBe('Bearer secret')
-  expect(r.requests[0]!.init.body).not.toContain('secret')
-})
-
-test('成功但結果與原值相同：status 不加（原…）', async ($, on) => {
-  const r = await run($, on, { key: 'k', noul: { modifies_code: 0.9 } }, { model: 'sonnet' })
-  await r.pending
-  expect(r.reached().model).toBe('sonnet')
-  expect(r.statuses).toEqual(['sonnet'])
-})
-
-test('不確定帶：保留原值', async ($, on) => {
-  const r = await run($, on, { key: 'k', noul: { needs_architecture: 0.5 } }, {})
-  await r.pending
-  expect(r.reached().model).toBe(undefined)
-  expect(r.statuses).toEqual(['保留 未指定'])
-})
-
-test('status 不含 key', async ($, on) => {
-  const r = await run($, on, { key: 'sk-test-12345', noul: { needs_architecture: 0.9 } }, {})
-  await r.pending
-  expect(r.statuses.join()).not.toContain('sk-test-12345')
-})
-
-test('回應缺欄位：不動', async ($, on) => {
-  mock.clock(on)
-  mock.env(on, { TYPESAFE_API_KEY: 'k' })
-  const statuses: (string | undefined)[] = []
-  let calls = 0
-  let reached: any
-  on('ui.status', (_: unknown, e: any) => { statuses.push(e.text); return { value: undefined } as never })
-  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers: { modifies_code: { type: 'noul', noul: 0.9 } } }) } }) as never)
-  on('tool.call', (_: unknown, e: any) => { calls++; reached = e; return { result: { agentId: 'a', content: [], totalToolUseCount: 0, totalDurationMs: 0, totalTokens: 0 } } as never })
-  await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', model: 'haiku' })
-  expect(calls).toBe(1)
+  on('tool.call', (_: unknown, e: any) => { reached = e; return OK_AGENT })
+  await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', subagent_type: 'general-purpose', model: 'haiku' })
   expect(reached.model).toBe('haiku')
-  expect(statuses).toEqual(['保留 haiku'])
 })
 
-test('hook 內拋錯（.catch 路徑）：原樣放行，Agent 只執行一次', async ($, on) => {
-  mock.clock(on)
-  on('env.get', () => { throw new Error('env broke') })
-  let calls = 0
-  let reached: any
-  on('http.fetch', () => {
-    const answers = Object.fromEntries(Object.entries({ ...base, needs_architecture: 0.9 }).map(([k, v]) => [k, { type: 'noul', noul: v }]))
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers }) } } as never
-  })
-  on('tool.call', (_: unknown, e: any) => { calls++; reached = e; return { result: { agentId: 'a', content: [], totalToolUseCount: 0, totalDurationMs: 0, totalTokens: 0 } } as never })
-  await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', model: 'haiku' })
-  expect(calls).toBe(1)
-  expect(reached.model).toBe('haiku')
+test('Agent hook：設了 TYPESAFE_API_KEY 也不呼叫 fetch', async ($, on) => {
+  mock.env(on, { TYPESAFE_API_KEY: 'secret' })
+  let fetches = 0
+  on('http.fetch', () => { fetches++; return { value: { status: 200, ok: true, headers: {}, text: '{}' } } as never })
+  on('tool.call', () => OK_AGENT)
+  await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', subagent_type: 'general-purpose' })
+  expect(fetches).toBe(0)
 })
 
 // ───────────────────────── 第 2 階段：規格檔 ─────────────────────────
@@ -187,15 +28,11 @@ const SPECS = `${ROOT}/context/specs`
 type World = {
   files: Map<string, string>
   writes: string[]
-  requests: { url: string; init: any }[]
   asked: string[]
   registered: { tools: any[]; agents: any[] }
   clock: ReturnType<typeof mock.clock>
 }
 type WorldOpts = {
-  key?: string
-  http?: 'ok' | 'error500' | 'badjson' | 'hang'
-  score?: (requirement: string) => number
   answer?: string | 'reject'
   git?: boolean
   files?: Record<string, string>
@@ -204,17 +41,15 @@ type WorldOpts = {
   failWrite?: (path: string) => boolean
 }
 
-/** 在 `on` 之下搭一個記憶體內的世界：fs、git、Jev、AskUserQuestion、註冊。 */
+/** 在 `on` 之下搭一個記憶體內的世界：fs、git、AskUserQuestion、註冊。 */
 function world(on: any, o: WorldOpts = {}): World {
   const w: World = {
     files: new Map(Object.entries(o.files ?? {})),
     writes: [],
-    requests: [],
     asked: [],
     registered: { tools: [], agents: [] },
     clock: mock.clock(on),
   }
-  mock.env(on, o.key ? { TYPESAFE_API_KEY: o.key } : {})
   const isDir = (p: string) => [...w.files.keys()].some(f => f.startsWith(p + '/')) || p === ROOT
   on('process.run', (_: unknown, e: any) => {
     if (o.git === false) throw new Error('no git')
@@ -245,17 +80,6 @@ function world(on: any, o: WorldOpts = {}): World {
     if (isDir(p)) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: p } } as never
     throw new Error('ENOENT')
   })
-  on('http.fetch', (_: unknown, e: any) => {
-    w.requests.push(e)
-    const mode = o.http ?? 'ok'
-    if (mode === 'hang') return new Promise(() => {}) as never
-    if (mode === 'error500') return { value: { status: 500, ok: false, headers: {}, text: 'x' } } as never
-    if (mode === 'badjson') return { value: { status: 200, ok: true, headers: {}, text: '{' } } as never
-    const body = JSON.parse(e.init.body)
-    const v = (o.score ?? (() => 0.9))(body.state.requirement)
-    const answers = Object.fromEntries(Object.keys(body.questions).map(k => [k, { type: 'noul', noul: v }]))
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers }) } } as never
-  })
   on('tool.call', { tool: 'AskUserQuestion' }, (_: unknown, e: any) => {
     w.asked.push(e.questions[0].question)
     o.onAsk?.(w)
@@ -269,7 +93,7 @@ function world(on: any, o: WorldOpts = {}): World {
 
 const REQS = [
   { id: 'R1', text: '空輸入時 extract() 回傳空陣列', verify_by: 'test' },
-  { id: 'R2', text: 'extract.ts 之外的檔案不被修改', verify_by: 'jev' },
+  { id: 'R2', text: 'extract.ts 之外的檔案不被修改', verify_by: 'diff' },
 ]
 const plan = (o: Record<string, unknown> = {}) => ({
   tool: SUBMIT,
@@ -298,8 +122,8 @@ test('session.start 註冊 submit_plan、confirm_plan 與 planner', async ($, on
   expect(planner.prompt.length).toBeGreaterThan(100)
 })
 
-test('submit_plan 正常：寫檔、第 3 層 ok、status draft', async ($, on) => {
-  const w = world(on, { key: 'k' })
+test('submit_plan 正常：寫檔、status draft、沒有 layer3', async ($, on) => {
+  const w = world(on)
   const r = await $.tool.call(plan() as any)
   expect(w.writes.length).toBe(1)
   const spec = readJson(w, specPath(w))
@@ -310,67 +134,44 @@ test('submit_plan 正常：寫檔、第 3 層 ok、status draft', async ($, on) 
   expect(spec.checks.round).toBe(1)
   expect(spec.checks.revision).toBe(1)
   expect(spec.checks.agent).toBe('main')
-  expect(spec.checks.layer3.status).toBe('ok')
-  expect(spec.checks.layer3.items.R1.verdict).toBe('pass')
-  expect(w.requests.length).toBe(2)
-  expect(w.requests[0]!.init.headers.Authorization).toBe('Bearer k')
-  expect(w.requests[0]!.init.body).not.toContain('"k"')
+  expect(spec.checks.layer3).toBe(undefined)
   expect(textOf(r)).toContain(spec.id)
 })
 
-test('submit_plan 無 key：只跑第 2 層、照樣寫檔並註明', async ($, on) => {
+test('submit_plan 送出 31 條合法條目：全數寫入', async ($, on) => {
   const w = world(on)
-  const r = await $.tool.call(plan({ requirements: [{ id: 'R1', text: '改 a.ts 且改 b.ts', verify_by: 'jev' }] }) as any)
-  const spec = readJson(w, specPath(w))
-  expect(spec.checks.layer3.status).toBe('skipped:no-key')
-  expect(spec.checks.layer2.R1).toContain('conjunction:且')
-  expect(w.requests.length).toBe(0)
-  expect(textOf(r)).toContain('第 3 層未執行：skipped:no-key')
+  const reqs = Array.from({ length: 31 }, (_, i) => ({ id: `R${i + 1}`, text: `條目 ${i + 1}`, verify_by: 'test' }))
+  await $.tool.call(plan({ requirements: reqs }) as any)
+  expect(readJson(w, specPath(w)).requirements.length).toBe(31)
 })
 
-for (const mode of ['error500', 'badjson'] as const) {
-  test(`submit_plan Jev 失敗（${mode}）：退回第 2 層並寫檔`, async ($, on) => {
-    const w = world(on, { key: 'k', http: mode })
-    const r = await $.tool.call(plan() as any)
-    const spec = readJson(w, specPath(w))
-    expect(spec.checks.layer3.status).toBe('error')
-    expect(spec.checks.layer3.items).toEqual({})
-    expect(textOf(r)).toContain('第 3 層未執行：error')
-  })
-}
-
-test('submit_plan 第 3 層逾時 8 秒：timeout、仍寫檔', async ($, on) => {
-  const w = world(on, { key: 'k', http: 'hang' })
-  const pending = $.tool.call(plan() as any)
-  await w.clock.advance(8000)
-  const r = await pending
-  expect(readJson(w, specPath(w)).checks.layer3.status).toBe('timeout')
-  expect(textOf(r)).toContain('第 3 層未執行：timeout')
+test('submit_plan：R1 text 為 81 個 x → layer2.R1 為 long:81', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan({ requirements: [{ id: 'R1', text: 'x'.repeat(81), verify_by: 'test' }] }) as any)
+  expect(readJson(w, specPath(w)).checks.layer2.R1).toEqual(['long:81'])
 })
 
-test('submit_plan 併發上限 4：6 條需求同時最多 4 個請求在途', async ($, on) => {
-  const w = world(on, { key: 'k', http: 'hang' })
-  const reqs = Array.from({ length: 6 }, (_, i) => ({ id: `R${i + 1}`, text: `條目 ${i + 1}`, verify_by: 'jev' }))
-  const pending = $.tool.call(plan({ requirements: reqs }) as any)
-  await w.clock.settle()
-  expect(w.requests.length).toBe(4)
-  await w.clock.advance(8000)
-  await pending
+test('submit_plan 重送：checks.cold_read 帶過', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const s = readJson(w, p)
+  s.checks.cold_read = ['c1']
+  w.files.set(p, JSON.stringify(s))
+  await $.tool.call(plan({ spec_id: s.id }) as any)
+  expect(readJson(w, p).checks.cold_read).toContain('c1')
 })
 
-test('submit_plan 超過 30 條：只送前 30 條給 Jev', async ($, on) => {
-  const w = world(on, { key: 'k' })
-  const reqs = Array.from({ length: 32 }, (_, i) => ({ id: `R${i + 1}`, text: `條目 ${i + 1}`, verify_by: 'jev' }))
-  const r = await $.tool.call(plan({ requirements: reqs }) as any)
-  expect(w.requests.length).toBe(30)
-  expect(textOf(r)).toContain('超過 30 條')
+test('submit_plan 舊檔 verify_by jev 送入視為 diff', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan({ requirements: [{ id: 'R1', text: 'a', verify_by: 'jev' }] }) as any)
+  expect(readJson(w, specPath(w)).requirements[0].verify_by).toBe('diff')
 })
 
 test('submit_plan schema 錯誤：不寫檔、回錯誤', async ($, on) => {
-  const w = world(on, { key: 'k' })
+  const w = world(on)
   const r = await $.tool.call(plan({ requirements: [] }) as any)
   expect(w.writes.length).toBe(0)
-  expect(w.requests.length).toBe(0)
   expect(textOf(r)).toContain('requirements')
 })
 
@@ -381,7 +182,7 @@ test('submit_plan 忽略呼叫者傳入的 status／checks／confirmed_at／base
       status: 'confirmed',
       confirmed_at: '2026-01-01T00:00:00Z',
       base_commit: 'evil',
-      checks: { round: 9, revision: 9, agent: 'x', layer2: {}, layer3: { status: 'ok', items: {} } },
+      checks: { round: 9, revision: 9, agent: 'x', layer2: {} },
     }) as any,
   )
   const spec = readJson(w, specPath(w))
@@ -392,25 +193,22 @@ test('submit_plan 忽略呼叫者傳入的 status／checks／confirmed_at／base
   expect(spec.checks.agent).toBe('main')
 })
 
-test('submit_plan 輪數：同 agent 第 2、3 輪寫檔（3 為最終），第 4 輪拒絕不寫檔', async ($, on) => {
+test('submit_plan 輪數：同 agent 連送不設上限，第 4 次仍寫檔、intent 為最新值', async ($, on) => {
   const w = world(on)
   await $.tool.call(plan() as any)
   const p = specPath(w)
   const id = readJson(w, p).id
-  const r2 = await $.tool.call(plan({ spec_id: id }) as any)
-  expect(readJson(w, p).checks.round).toBe(2)
-  expect(textOf(r2)).not.toContain('已達重寫上限')
-  const r3 = await $.tool.call(plan({ spec_id: id }) as any)
+  for (let i = 2; i <= 3; i++) {
+    await $.tool.call({ ...plan({ spec_id: id }), agentId: 'a1' } as any)
+    expect(readJson(w, p).checks.round).toBe(i - 1)
+  }
+  const r4 = await $.tool.call({ ...plan({ spec_id: id, intent: '第四次' }), agentId: 'a1' } as any)
+  expect(readJson(w, p).intent).toBe('第四次')
   expect(readJson(w, p).checks.round).toBe(3)
-  expect(textOf(r3)).toContain('已達重寫上限')
-  const before = w.writes.length
-  const r4 = await $.tool.call(plan({ spec_id: id }) as any)
-  expect(w.writes.length).toBe(before)
-  expect(readJson(w, p).checks.round).toBe(3)
-  expect(textOf(r4)).toContain('拒絕')
+  expect(textOf(r4)).not.toContain('拒絕')
 })
 
-test('submit_plan 換 agent：revision+1、round 重算；revision 3 後不再提問', async ($, on) => {
+test('submit_plan 換 agent：revision+1、round 重算；回應不含「不再提問」', async ($, on) => {
   const w = world(on)
   await $.tool.call(plan() as any)
   const p = specPath(w)
@@ -421,7 +219,19 @@ test('submit_plan 換 agent：revision+1、round 重算；revision 3 後不再�
   const r = await $.tool.call({ ...plan({ spec_id: id }), agentId: 'a2' } as any)
   c = readJson(w, p).checks
   expect([c.revision, c.round]).toEqual([3, 1])
-  expect(textOf(r)).toContain('不再提問')
+  expect(textOf(r)).not.toContain('不再提問')
+})
+
+test('submit_plan：既有 revision 3，新 agent 呼叫 → 回應不含「不再提問」', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const s = readJson(w, p)
+  s.checks.revision = 3
+  w.files.set(p, JSON.stringify(s))
+  const r = await $.tool.call({ ...plan({ spec_id: s.id }), agentId: 'new' } as any)
+  expect(textOf(r)).not.toContain('不再提問')
+  expect(readJson(w, p).checks.revision).toBe(4)
 })
 
 test('submit_plan 帶不存在的 spec_id：不寫檔', async ($, on) => {
@@ -594,29 +404,24 @@ test('寫入防護：擋 context/specs/x.json，放行其他', async ($, on) => 
   void w
 })
 
-test('Agent hook：system1:planner 不打 Jev、不改 model，回來後附規格摘要 context', async ($, on) => {
-  const w = world(on, { key: 'k' })
+test('Agent hook：system1:planner 不改 model，回來後附規格摘要 context', async ($, on) => {
+  const w = world(on)
   let reached: any
   on('tool.call', { tool: 'Agent' }, async (_: unknown, e: any) => {
     reached = e
     await $.tool.call(plan() as any) // 模擬 planner 在子 agent 內送出規格
     return { result: { agentId: 'a', content: [], totalToolUseCount: 0, totalDurationMs: 0, totalTokens: 0 } } as never
   })
-  const before = w.requests.length
   const r: any = await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', subagent_type: 'system1:planner', model: 'sonnet' })
   expect(reached.model).toBe('sonnet')
-  // 只有 submit_plan 的 2 次第 3 層請求；Agent 本身沒有多打
-  expect(w.requests.length - before).toBe(2)
-  expect(w.requests.every(q => q.init.body.includes('"requirement"'))).toBe(true)
   expect(r.context?.join('\n')).toContain('system1 規格摘要')
   expect(r.context?.join('\n')).toContain(readJson(w, specPath(w)).id)
 })
 
-test('Agent hook：其他 system1: agent 同樣不打 Jev，且不附 context', async ($, on) => {
-  const w = world(on, { key: 'k' })
+test('Agent hook：其他 system1: agent 不附 context', async ($, on) => {
+  world(on)
   on('tool.call', { tool: 'Agent' }, () => ({ result: { agentId: 'a', content: [], totalToolUseCount: 0, totalDurationMs: 0, totalTokens: 0 } }) as never)
   const r: any = await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', subagent_type: 'system1:other' })
-  expect(w.requests.length).toBe(0)
   expect(r.context).toBe(undefined)
 })
 
@@ -751,22 +556,6 @@ test('confirm_plan：詢問期間規格被更新 → 不確認', async ($, on) =
   const r = await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
   expect(textOf(r)).toContain('規格已更新，請重新確認'.replace('規格已更新', `規格 ${id} 已更新`))
   expect(readJson(w, p).status).toBe('draft')
-})
-
-test('第 4 輪拒絕訊息含「已達重寫上限」；revision 超限時含「不再提問」', async ($, on) => {
-  const w = world(on)
-  await $.tool.call(plan() as any)
-  const p = specPath(w)
-  const id = readJson(w, p).id
-  for (let i = 0; i < 2; i++) await $.tool.call(plan({ spec_id: id }) as any)
-  const r4 = await $.tool.call(plan({ spec_id: id }) as any)
-  expect(textOf(r4)).toContain('已達重寫上限')
-  // revision 3 後的 reject
-  const s = readJson(w, p)
-  s.checks.revision = 3
-  w.files.set(p, JSON.stringify(s))
-  const r = await $.tool.call(plan({ spec_id: id }) as any)
-  expect(textOf(r)).toContain('不再提問')
 })
 
 // ---- confirm_plan 批次 ----
