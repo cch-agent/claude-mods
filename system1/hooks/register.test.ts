@@ -36,7 +36,8 @@ type WorldOpts = {
   answer?: string | 'reject'
   git?: boolean
   files?: Record<string, string>
-  onAsk?: (w: World) => void
+  onAsk?: (w: World) => void | Promise<void>
+  onGit?: (w: World) => void
   failTool?: string
   failWrite?: (path: string) => boolean
 }
@@ -55,6 +56,7 @@ function world(on: any, o: WorldOpts = {}): World {
     if (o.git === false) throw new Error('no git')
     const a = e.argv.join(' ')
     if (a === 'git rev-parse --show-toplevel') return { value: { exitCode: 0, stdout: ROOT + '\n', stderr: '' } } as never
+    if (a === 'git rev-parse HEAD') o.onGit?.(w)
     if (a === 'git rev-parse HEAD') return { value: { exitCode: 0, stdout: 'abc123\n', stderr: '' } } as never
     return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
   })
@@ -80,9 +82,9 @@ function world(on: any, o: WorldOpts = {}): World {
     if (isDir(p)) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: p } } as never
     throw new Error('ENOENT')
   })
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: unknown, e: any) => {
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_: unknown, e: any) => {
     w.asked.push(e.questions[0].question)
-    o.onAsk?.(w)
+    await o.onAsk?.(w)
     if (o.answer === 'reject') throw new Error('no one to ask')
     return { result: { questions: e.questions, answers: { [e.questions[0].question]: o.answer ?? '確認' } } } as never
   })
@@ -107,12 +109,12 @@ const textOf = (r: any): string => (typeof r.result === 'string' ? r.result : (r
 const readJson = (w: World, p: string) => JSON.parse(w.files.get(p)!)
 const specPath = (w: World) => w.writes.find(p => p.startsWith(SPECS + '/'))!
 
-test('session.start 註冊 submit_plan、confirm_plan 與 planner', async ($, on) => {
+test('session.start 註冊 submit_plan、confirm_plan、record_cold_read 與 planner（R26）', async ($, on) => {
   const w = world(on)
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: ROOT } as any)
   const names = w.registered.tools.map(t => t.name)
-  expect(names).toEqual(['submit_plan', 'confirm_plan'])
+  expect(names).toEqual(['submit_plan', 'confirm_plan', 'record_cold_read'])
   expect(w.registered.tools[0].isDeferred).toBe(false)
   const planner = w.registered.agents[0]
   expect(planner.name).toBe('planner')
@@ -498,7 +500,7 @@ test('session.start：一個註冊失敗不連帶其他', async ($, on) => {
   const w = world(on, { failTool: 'submit_plan' })
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: ROOT } as any)
-  expect(w.registered.tools.map(t => t.name)).toEqual(['confirm_plan'])
+  expect(w.registered.tools.map(t => t.name)).toEqual(['confirm_plan', 'record_cold_read'])
   expect(w.registered.agents.length).toBe(1)
 })
 
@@ -725,4 +727,133 @@ test('confirm_plan：spec_id 與 spec_ids 帶同一 id → 只處理一次；非
   expect(w.writes.length - before).toBe(1)
   expect(w.asked[0]).toContain('確認以下 1 份規格？')
   expect(textOf(r)).toContain('- 42（格式不符）')
+})
+
+// ---- record_cold_read（R26–R31b）----
+const RECORD = 'mcp__system1__record_cold_read'
+const rec = (spec_id: string, o: Record<string, unknown> = {}) =>
+  ({ tool: RECORD, spec_id, round: 1, comments: [{ text: 'c1', disposition: 'rebut', reason: 'r' }], unresolved: [], ...o }) as any
+
+test('record_cold_read inputSchema：欄位、disposition enum、unresolved 欄位（R28、R28b、R28c、R28d）', async ($, on) => {
+  const w = world(on)
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT } as any)
+  const t = w.registered.tools.filter(x => x.name === 'record_cold_read')
+  expect(t.length).toBe(1)
+  const props = t[0].inputSchema.properties
+  expect(Object.keys(props).sort()).toEqual(['comments', 'round', 'spec_id', 'unresolved'])
+  expect(Object.keys(props.comments.items.properties).sort()).toEqual(['disposition', 'reason', 'text'])
+  expect(props.comments.items.properties.disposition.enum).toEqual(['edit_brief', 'replan', 'rebut'])
+  expect(Object.keys(props.unresolved.items.properties).sort()).toEqual(['claude_argument', 'codex_argument', 'text'])
+})
+
+test('record_cold_read：寫入 comments（R27）與 unresolved（R27b），不動 status', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const id = readJson(w, p).id
+  await $.tool.call(rec(id, { unresolved: [{ text: 'u', codex_argument: 'u1', claude_argument: 'v1' }] }))
+  const s = readJson(w, p)
+  expect(s.checks.cold_read[0].comments[0].text).toBe('c1')
+  expect(JSON.stringify(s.checks.cold_read)).toContain('u1')
+  expect(s.status).toBe('draft')
+  expect(s.checks.round).toBe(1)
+})
+
+test('record_cold_read：不存在的 spec_id → 不寫檔（R29）', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(rec('nope'))
+  expect(w.writes.length).toBe(0)
+})
+
+test('record_cold_read：格式錯誤 → 不寫檔', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const n = w.writes.length
+  await $.tool.call(rec(readJson(w, specPath(w)).id, { round: 0 }))
+  expect(w.writes.length).toBe(n)
+})
+
+test('submit_plan 重送後 record_cold_read：c1 與 c2 並存（R31b）', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const id = readJson(w, p).id
+  await $.tool.call(rec(id))
+  await $.tool.call(plan({ spec_id: id }) as any)
+  await $.tool.call(rec(id, { comments: [{ text: 'c2', disposition: 'rebut', reason: 'r' }] }))
+  const texts = readJson(w, p).checks.cold_read.map((c: any) => c.comments[0].text)
+  expect(texts).toEqual(['c1', 'c2'])
+})
+
+test('confirm_plan：舊檔含 checks.layer3 → confirmed（R20）', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const s = readJson(w, p)
+  s.checks.layer3 = { R1: ['x'] }
+  w.files.set(p, JSON.stringify(s))
+  await $.tool.call({ tool: CONFIRM, spec_id: s.id } as any)
+  expect(readJson(w, p).status).toBe('confirmed')
+})
+
+test('confirm_plan：條目 verify_by 為 jev 的舊檔 → confirmed（R20b）', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const s = readJson(w, p)
+  s.requirements[0].verify_by = 'jev'
+  w.files.set(p, JSON.stringify(s))
+  await $.tool.call({ tool: CONFIRM, spec_id: s.id } as any)
+  expect(readJson(w, p).status).toBe('confirmed')
+})
+
+test('confirm_plan：checks 無 layer3 → confirmed（R21）', async ($, on) => {
+  const w = world(on)
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  expect('layer3' in readJson(w, p).checks).toBe(false)
+  await $.tool.call({ tool: CONFIRM, spec_id: readJson(w, p).id } as any)
+  expect(readJson(w, p).status).toBe('confirmed')
+})
+
+test('confirm_plan 等待使用者時 record_cold_read 寫入 → confirmed，cold_read 仍含該筆（R30）', async ($, on) => {
+  let id = ''
+  const w = world(on, { onAsk: async () => { await $.tool.call(rec(id, { comments: [{ text: 'during-ask', disposition: 'rebut', reason: 'r' }] })) } })
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  id = readJson(w, p).id
+  await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  const s = readJson(w, p)
+  expect(s.status).toBe('confirmed')
+  expect(JSON.stringify(s.checks.cold_read)).toContain('during-ask')
+})
+
+test('confirm_plan 最終重讀前後與寫回之間完成的 record_cold_read 不遺失（設計 §3）', async ($, on) => {
+  let id = ''
+  let pending: Promise<unknown> | undefined
+  const w = world(on, { onGit: () => { pending = $.tool.call(rec(id, { comments: [{ text: 'late', disposition: 'rebut', reason: 'r' }] })) } })
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  id = readJson(w, p).id
+  await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  await pending
+  const s = readJson(w, p)
+  expect(s.status).toBe('confirmed')
+  expect(JSON.stringify(s.checks.cold_read)).toContain('late')
+})
+
+test('confirm_plan 詢問文字：冷讀狀態只取本版紀錄', async ($, on) => {
+  const w = world(on, { answer: '取消' })
+  await $.tool.call(plan() as any)
+  const p = specPath(w)
+  const id = readJson(w, p).id
+  await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  expect(w.asked[0]).toContain('尚無本版冷讀紀錄')
+  await $.tool.call(rec(id, { unresolved: [{ text: 'u', codex_argument: 'a', claude_argument: 'b' }] }))
+  await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  expect(w.asked[1]).toContain('1 項冷讀未同意')
+  await $.tool.call(plan({ spec_id: id }) as any) // round 變 2：舊紀錄不算本版
+  await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
+  expect(w.asked[2]).toContain('尚無本版冷讀紀錄')
 })

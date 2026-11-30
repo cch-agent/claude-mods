@@ -1,11 +1,13 @@
 import type { Register } from 'claude-code'
 
 import {
+  appendColdRead,
   flagSuspicious,
   formatReport,
   isGuardedSpecPath,
   makeSpecId,
   roundState,
+  validateColdRead,
   validateSpec,
   type Checks,
   type Spec,
@@ -14,6 +16,7 @@ import { PLANNER_PROMPT, SPEC_TAIL } from './prompts'
 
 const SUBMIT = 'mcp__system1__submit_plan'
 const CONFIRM = 'mcp__system1__confirm_plan'
+const RECORD = 'mcp__system1__record_cold_read'
 const GUARDED_TOOLS = ['Write', 'Edit', 'NotebookEdit'] as const
 
 // skill 名稱（含 plugin 前綴）含 grill 或 plan 即視為需要收尾拆題的規格類 skill，不分大小寫
@@ -65,6 +68,41 @@ const CONFIRM_SCHEMA = {
   },
 }
 
+const RECORD_SCHEMA = {
+  type: 'object',
+  properties: {
+    spec_id: { type: 'string', description: '被冷讀的規格 id' },
+    round: { type: 'integer', description: '冷讀輪次（從 1 起）' },
+    comments: {
+      type: 'array',
+      description: 'Codex 本輪提出的意見與處置',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Codex 的意見' },
+          disposition: { type: 'string', enum: ['edit_brief', 'replan', 'rebut'] },
+          reason: { type: 'string', description: '處置理由' },
+        },
+        required: ['text', 'disposition', 'reason'],
+      },
+    },
+    unresolved: {
+      type: 'array',
+      description: '本輪結束仍未達成同意的項目，附雙方論點',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          codex_argument: { type: 'string' },
+          claude_argument: { type: 'string' },
+        },
+        required: ['text', 'codex_argument', 'claude_argument'],
+      },
+    },
+  },
+  required: ['spec_id', 'round', 'comments', 'unresolved'],
+}
+
 const SPEC_ID_RE = /^[A-Za-z0-9-]+$/
 
 /** 不信任檔案內容的 id：必須合法且等於檔名（去 .json），否則視為無效。 */
@@ -89,6 +127,15 @@ const getRoot = ($: any, st: State): Promise<string> =>
     }
     return $.session.cwd()
   })())
+
+// 全域寫入序列：所有「讀 → 改 → 寫」規格檔的段落依序執行，避免過期副本覆蓋別人剛寫的內容。
+// 不可包 $.ui.ask（等使用者時不能卡住其他寫入）；不可巢狀呼叫自己。
+let specWriteTail: Promise<unknown> = Promise.resolve()
+const withSpecWrite = <T>(fn: () => Promise<T>): Promise<T> => {
+  const run = specWriteTail.then(fn, fn)
+  specWriteTail = run.catch(() => undefined)
+  return run
+}
 
 const specsDir = (root: string) => `${root}/context/specs`
 
@@ -172,6 +219,16 @@ export const register: Register = on => {
       // 略過
     }
     try {
+      await $.tool.register({
+        name: 'record_cold_read',
+        description: '記錄一輪 Codex 冷讀的意見、處置與未達成同意的項目，寫入規格的 checks.cold_read（只增不改）。主 session 每輪冷讀後呼叫。',
+        inputSchema: RECORD_SCHEMA,
+        isDeferred: false,
+      })
+    } catch {
+      // 略過
+    }
+    try {
       await $.agent.register({
         name: 'planner',
         description: '把需求簡報拆成原子、可驗證的規格條目並送出檢查（grilling 收尾拆題時使用，傳入需求簡報路徑）。',
@@ -204,47 +261,49 @@ export const register: Register = on => {
     const v = validateSpec(input)
     if (!v.ok) return textResult(`格式錯誤，未寫入：\n${v.errors.map(x => `- ${x}`).join('\n')}\n請修正後重送。`)
     const root = await getRoot($, state)
-    const files = await listSpecFiles($, root)
-    const existing = new Set(files.map(f => f.name.replace(/\.json$/, '')))
+    return withSpecWrite(async () => {
+      const files = await listSpecFiles($, root)
+      const existing = new Set(files.map(f => f.name.replace(/\.json$/, '')))
 
-    let prev: Spec | null = null
-    let id: string
-    if (v.value.spec_id !== undefined) {
-      if (!SPEC_ID_RE.test(v.value.spec_id)) return textResult('spec_id 格式不符，未寫入。')
-      prev = await readSpec($, root, v.value.spec_id)
-      if (!prev) return textResult(`找不到 spec_id ${v.value.spec_id}，未寫入。第一次送出請不要帶 spec_id。`)
-      id = v.value.spec_id
-    } else {
-      id = makeSpecId(new Date(await $.clock.now()), v.value.slug, existing)
-    }
+      let prev: Spec | null = null
+      let id: string
+      if (v.value.spec_id !== undefined) {
+        if (!SPEC_ID_RE.test(v.value.spec_id)) return textResult('spec_id 格式不符，未寫入。')
+        prev = await readSpec($, root, v.value.spec_id)
+        if (!prev) return textResult(`找不到 spec_id ${v.value.spec_id}，未寫入。第一次送出請不要帶 spec_id。`)
+        id = v.value.spec_id
+      } else {
+        id = makeSpecId(new Date(await $.clock.now()), v.value.slug, existing)
+      }
 
-    const agentKey: string = e.agentId ?? 'main'
-    const st = roundState(prev?.checks, agentKey)
+      const agentKey: string = e.agentId ?? 'main'
+      const st = roundState(prev?.checks, agentKey)
 
-    const layer2: Record<string, string[]> = {}
-    for (const r of v.value.requirements) layer2[r.id] = flagSuspicious(r.text)
-    const checks: Checks = { round: st.round, revision: st.revision, agent: agentKey, layer2 }
-    if (prev?.checks.cold_read) checks.cold_read = prev.checks.cold_read // 冷讀紀錄只增不改，重送時帶過
+      const layer2: Record<string, string[]> = {}
+      for (const r of v.value.requirements) layer2[r.id] = flagSuspicious(r.text)
+      const checks: Checks = { round: st.round, revision: st.revision, agent: agentKey, layer2 }
+      if (prev?.checks.cold_read) checks.cold_read = prev.checks.cold_read // 冷讀紀錄只增不改，重送時帶過
 
-    // 狀態、時間、base_commit、checks 一律由 mod 決定；修改過的規格（含 confirmed）回到 draft
-    const spec: Spec = {
-      schema: 1,
-      id,
-      status: 'draft',
-      created_at: prev?.created_at ?? new Date(await $.clock.now()).toISOString(),
-      intent: v.value.intent,
-      requirements: v.value.requirements,
-      out_of_scope: v.value.out_of_scope,
-      open_questions: v.value.open_questions ?? [],
-      checks,
-    }
-    const supersedes = v.value.supersedes ?? prev?.supersedes
-    if (supersedes !== undefined) spec.supersedes = supersedes
-    if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
-    await writeSpec($, root, id, spec)
-    const report = formatReport(spec)
-    state.written = { seq: state.written.seq + 1, id, report }
-    return textResult(report)
+      // 狀態、時間、base_commit、checks 一律由 mod 決定；修改過的規格（含 confirmed）回到 draft
+      const spec: Spec = {
+        schema: 1,
+        id,
+        status: 'draft',
+        created_at: prev?.created_at ?? new Date(await $.clock.now()).toISOString(),
+        intent: v.value.intent,
+        requirements: v.value.requirements,
+        out_of_scope: v.value.out_of_scope,
+        open_questions: v.value.open_questions ?? [],
+        checks,
+      }
+      const supersedes = v.value.supersedes ?? prev?.supersedes
+      if (supersedes !== undefined) spec.supersedes = supersedes
+      if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
+      await writeSpec($, root, id, spec)
+      const report = formatReport(spec)
+      state.written = { seq: state.written.seq + 1, id, report }
+      return textResult(report)
+    })
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'submit_plan 內部錯誤，未寫入。' }))
 
   on('tool.call', { tool: CONFIRM }, async ($, e: any, next) => {
@@ -282,10 +341,13 @@ export const register: Register = on => {
       `確認以下 ${targets.length} 份規格？\n` +
       targets
         .map(spec => {
-          const flagged = spec.requirements.filter(r => (spec.checks.layer2[r.id]?.length ?? 0) > 0).length
+          const flagged = spec.requirements.filter(r => (spec.checks.layer2?.[r.id]?.length ?? 0) > 0).length
           const sups = supList(spec)
           const sup = sups.length ? `，將取代 ${sups.join('、')}` : ''
-          return `- ${spec.id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題${sup}`
+          // 冷讀狀態只取對應本版（spec_round／spec_revision 等於目前 round／revision）的最後一筆
+          const cur = (spec.checks.cold_read ?? []).filter(c => c.spec_round === spec.checks.round && c.spec_revision === spec.checks.revision).at(-1)
+          const cold = cur ? `${cur.unresolved.length} 項冷讀未同意` : '尚無本版冷讀紀錄'
+          return `- ${spec.id}：共 ${spec.requirements.length} 條，${flagged} 條有標記，${spec.open_questions.length} 個未解問題，${cold}${sup}`
         })
         .join('\n')
     let ans: string
@@ -302,50 +364,72 @@ export const register: Register = on => {
       )
     }
 
-    // 詢問期間規格可能被改寫：逐份重讀，輪數／revision／agent 有變就整批不確認
-    const changed: string[] = []
-    for (const t of targets) {
-      const fresh = await readSpec($, root, t.id)
-      if (!fresh || fresh.checks.round !== t.checks.round || fresh.checks.revision !== t.checks.revision || fresh.checks.agent !== t.checks.agent) changed.push(t.id)
-    }
-    if (changed.length) return textResult(`規格 ${changed.join('、')} 已更新，請重新確認。`)
-    if (next.signal.aborted) return textResult('呼叫已中斷，規格狀態未變。')
-    let base: string | undefined
-    try {
-      const r = await $.process.run(['git', 'rev-parse', 'HEAD'], { cwd: root })
-      if (r.exitCode === 0 && r.stdout.trim()) base = r.stdout.trim()
-    } catch {
-      // 無 git 時不記 base_commit
-    }
-    const confirmedAt = new Date(await $.clock.now()).toISOString()
-    const done: Spec[] = []
-    const paths: string[] = []
-    for (const t of targets) {
+    // 詢問之後的讀改寫整段在寫入序列內：git／clock 先於最終重讀，寫回用 fresh，避免蓋掉詢問期間寫入的 cold_read
+    return withSpecWrite(async () => {
+      let base: string | undefined
       try {
-        await writeSpec($, root, t.id, { ...t, status: 'confirmed', confirmed_at: confirmedAt, ...(base ? { base_commit: base } : {}) })
-        done.push(t)
-        paths.push(`${t.id}：${specsDir(root)}/${t.id}.json`)
+        const r = await $.process.run(['git', 'rev-parse', 'HEAD'], { cwd: root })
+        if (r.exitCode === 0 && r.stdout.trim()) base = r.stdout.trim()
       } catch {
-        skipped.push({ id: t.id, why: '寫入失敗' })
+        // 無 git 時不記 base_commit
       }
-    }
-    // 只標本次確認成功的規格明確宣告取代的舊規格，排除本批 id；superseded 只是標記，沒有程式依它判斷
-    const batch = new Set(ids)
-    const olds = [...new Set(done.flatMap(supList))].filter(x => !batch.has(x))
-    const marked: string[] = []
-    for (const oldId of olds) {
-      try {
-        if (!SPEC_ID_RE.test(oldId)) continue
-        const old = await readSpec($, root, oldId)
-        if (!old || old.status === 'superseded') continue
-        await writeSpec($, root, oldId, { ...old, status: 'superseded' })
-        marked.push(oldId)
-      } catch {
-        // 略過
+      const confirmedAt = new Date(await $.clock.now()).toISOString()
+      // 詢問期間規格可能被改寫：逐份重讀，輪數／revision／agent 有變就整批不確認
+      const changed: string[] = []
+      const fresh: Spec[] = []
+      for (const t of targets) {
+        const f = await readSpec($, root, t.id)
+        if (!f || f.checks.round !== t.checks.round || f.checks.revision !== t.checks.revision || f.checks.agent !== t.checks.agent) changed.push(t.id)
+        else fresh.push(f)
       }
-    }
-    return textResult(summary(paths, marked, base).trimEnd())
+      if (changed.length) return textResult(`規格 ${changed.join('、')} 已更新，請重新確認。`)
+      if (next.signal.aborted) return textResult('呼叫已中斷，規格狀態未變。')
+      const done: Spec[] = []
+      const paths: string[] = []
+      for (const t of fresh) {
+        try {
+          await writeSpec($, root, t.id, { ...t, status: 'confirmed', confirmed_at: confirmedAt, ...(base ? { base_commit: base } : {}) })
+          done.push(t)
+          paths.push(`${t.id}：${specsDir(root)}/${t.id}.json`)
+        } catch {
+          skipped.push({ id: t.id, why: '寫入失敗' })
+        }
+      }
+      // 只標本次確認成功的規格明確宣告取代的舊規格，排除本批 id；superseded 只是標記，沒有程式依它判斷
+      const batch = new Set(ids)
+      const olds = [...new Set(done.flatMap(supList))].filter(x => !batch.has(x))
+      const marked: string[] = []
+      for (const oldId of olds) {
+        try {
+          if (!SPEC_ID_RE.test(oldId)) continue
+          const old = await readSpec($, root, oldId)
+          if (!old || old.status === 'superseded') continue
+          await writeSpec($, root, oldId, { ...old, status: 'superseded' })
+          marked.push(oldId)
+        } catch {
+          // 略過
+        }
+      }
+      return textResult(summary(paths, marked, base).trimEnd())
+    })
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'confirm_plan 內部錯誤，規格狀態未變。' }))
+
+  on('tool.call', { tool: RECORD }, async ($, e: any, next) => {
+    const v = validateColdRead({ spec_id: e.spec_id, round: e.round, comments: e.comments, unresolved: e.unresolved })
+    if (!v.ok) return textResult(`格式錯誤，未寫入：\n${v.errors.map(x => `- ${x}`).join('\n')}\n請修正後重送。`)
+    const { spec_id, ...input } = v.value
+    if (!SPEC_ID_RE.test(spec_id)) return textResult('spec_id 格式不符，未寫入。')
+    const root = await getRoot($, state)
+    return withSpecWrite(async () => {
+      const spec = await readSpec($, root, spec_id)
+      if (!spec) return textResult(`找不到 spec_id ${spec_id}，未寫入。`)
+      if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
+      const at = new Date(await $.clock.now()).toISOString()
+      const updated = appendColdRead(spec, input, at)
+      await writeSpec($, root, spec_id, updated)
+      return textResult(`已記錄 ${spec_id} 第 ${input.round} 輪冷讀（共 ${updated.checks.cold_read!.length} 筆）。`)
+    })
+  }).catch(($, e, next) => (next.called ? next(e) : { result: 'record_cold_read 內部錯誤，未寫入。' }))
 
   // 寫入防護：規格檔只能經 submit_plan 修改
   for (const tool of GUARDED_TOOLS) {
