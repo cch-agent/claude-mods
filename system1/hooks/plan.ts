@@ -1,19 +1,21 @@
 // 第 2 階段：grilling 收尾拆題 → 規格檔。本檔全為純函式，不依賴 `$`，方便單元測試。
 
-export const HIGH = 0.65,
-  LOW = 0.35,
-  MAX_ITEMS = 30
-export type VerifyBy = 'test' | 'jev' | 'agent'
+export type VerifyBy = 'test' | 'diff' | 'agent'
 export interface Requirement { id: string; text: string; verify_by: VerifyBy }
 export interface OpenQuestion { req_id: string; question: string; options: string[]; recommended: number; why: string }
-export type Verdict = 'pass' | 'fail' | 'unsure'
-export interface ItemAnswer { single_condition: number; self_contained: number; testable?: number }
-export interface Layer3 { status: 'ok' | 'skipped:no-key' | 'timeout' | 'partial-timeout' | 'error'; items: Record<string, ItemAnswer & { verdict: Verdict }> }
-export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; layer3: Layer3 }
+export type Disposition = 'edit_brief' | 'replan' | 'rebut'
+export interface ColdReadComment { text: string; disposition: Disposition; reason: string }
+export interface ColdReadUnresolved { text: string; codex_argument: string; claude_argument: string }
+export interface ColdReadInput { spec_id: string; round: number; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
+export interface ColdReadEntry { round: number; spec_round: number; spec_revision: number; at: string; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
+export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; cold_read?: ColdReadEntry[] }
 export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
 export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions?: OpenQuestion[] }
 
-const VERIFY_BY = ['test', 'jev', 'agent']
+const VERIFY_BY = ['test', 'diff', 'agent']
+// 舊規格檔的 verify_by 'jev' 視為 'diff'（只在 validateSpec 正規化，讀檔不動）
+const LEGACY: Record<string, VerifyBy> = { jev: 'diff' }
+const DISPOSITIONS = ['edit_brief', 'replan', 'rebut']
 const REQ_ID = /^R\d+[a-z]?$/
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -40,8 +42,9 @@ export function validateSpec(input: unknown): { ok: true; value: SpecInput } | {
       else if (ids.has(r.id)) errors.push(`${label}：id 重複`)
       else ids.add(r.id)
       if (!isStr(r.text) || !r.text.trim()) errors.push(`${label}：text 不可為空`)
-      if (!isStr(r.verify_by) || !VERIFY_BY.includes(r.verify_by)) errors.push(`${label}：verify_by 須為 test／jev／agent`)
-      reqs.push({ id: r.id as string, text: r.text as string, verify_by: r.verify_by as VerifyBy }) // 只留三個欄位
+      const vb = isStr(r.verify_by) ? (LEGACY[r.verify_by] ?? r.verify_by) : r.verify_by
+      if (!isStr(vb) || !VERIFY_BY.includes(vb)) errors.push(`${label}：verify_by 須為 test／diff／agent`)
+      reqs.push({ id: r.id as string, text: r.text as string, verify_by: vb as VerifyBy }) // 只留三個欄位
     }
   }
 
@@ -107,93 +110,16 @@ export function flagSuspicious(text: string): string[] {
   return flags
 }
 
-/** 第 3 層：每條需求一個請求，state 只含該條。testable 只在 verify_by === 'test' 時問。 */
-export function buildItemRequest(req: Requirement): { model: 'jev-latest'; state: { requirement: string; verify_by: VerifyBy }; questions: Record<string, unknown> } {
-  const questions: Record<string, unknown> = {
-    single_condition: {
-      type: 'noul',
-      instructions: { question: '`requirement` 是否只描述一個可獨立判斷是否滿足的條件？' },
-      criteria: {
-        true: '只有一個條件，一次檢查即可判定',
-        false: '含兩個以上可分開判斷的條件，例如以「且／並／以及」連接，或同時規定行為與修改範圍',
-      },
-    },
-    self_contained: {
-      type: 'noul',
-      instructions: { question: '只讀 `requirement` 這一句、不看任何其他資料，能否判斷一段程式變更是否滿足它？' },
-      criteria: {
-        true: '寫明具體對象（檔名、函式、數值或行為），可直接比對',
-        false: '需要句外脈絡才知道指什麼（如「剛才、上述、這個」），或描述模糊到無法判定',
-      },
-    },
-  }
-  if (req.verify_by === 'test') {
-    questions.testable = {
-      type: 'noul',
-      instructions: { question: '能否只根據 `requirement` 寫出一個測試：一組明確輸入與一個預期輸出？' },
-      criteria: {
-        true: '寫明輸入或情境，以及單一預期結果',
-        false: '缺輸入、缺預期結果，或需要多個斷言',
-      },
-    }
-  }
-  return { model: 'jev-latest', state: { requirement: req.text, verify_by: req.verify_by }, questions }
+/** 輪數：同一 agent 再送 → round+1；換 agent → revision+1、round 重算。無上限；confirm_plan 以此判斷規格是否更新。 */
+export function roundState(prev: Checks | undefined, agentKey: string): { round: number; revision: number } {
+  if (!prev) return { round: 1, revision: 1 }
+  if (prev.agent === agentKey) return { round: prev.round + 1, revision: prev.revision }
+  return { round: 1, revision: prev.revision + 1 }
 }
 
-/** 解析 API 回應；缺欄位、非數字或超出 [0,1] 回 null。 */
-export function parseItemAnswer(text: string, verifyBy: VerifyBy): ItemAnswer | null {
-  try {
-    const answers = (JSON.parse(text) as { answers?: Record<string, { noul?: unknown }> } | null)?.answers
-    if (!answers || typeof answers !== 'object') return null
-    const get = (id: string): number | null => {
-      const v = answers[id]?.noul
-      return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null
-    }
-    const single = get('single_condition')
-    const self = get('self_contained')
-    if (single === null || self === null) return null
-    const out: ItemAnswer = { single_condition: single, self_contained: self }
-    if (verifyBy === 'test') {
-      const t = get('testable')
-      if (t === null) return null
-      out.testable = t
-    }
-    return out
-  } catch {
-    return null
-  }
-}
-
-/** 任一題 ≤LOW → fail；否則任一題落在不確定帶 → unsure；否則 pass。 */
-export function judgeItem(a: ItemAnswer): Verdict {
-  const vs = [a.single_condition, a.self_contained]
-  if (a.testable !== undefined) vs.push(a.testable)
-  if (vs.some(v => v <= LOW)) return 'fail'
-  if (vs.some(v => v < HIGH)) return 'unsure'
-  return 'pass'
-}
-
-/** 輪數：同一 agent 再送 → round+1；換 agent → revision+1、round 重算。 */
-export function roundState(prev: Checks | undefined, agentKey: string): { round: number; revision: number; decision: 'write' | 'write-final' | 'reject'; askAllowed: boolean } {
-  let round = 1
-  let revision = 1
-  if (prev) {
-    if (prev.agent === agentKey) {
-      round = prev.round + 1
-      revision = prev.revision
-    } else {
-      revision = prev.revision + 1
-    }
-  }
-  // round 超過 3，或 revision 超過硬上限 3（換 agent 後變 4 以上）一律拒絕
-  const decision = round >= 4 || revision >= 4 ? 'reject' : round === 3 ? 'write-final' : 'write'
-  return { round, revision, decision, askAllowed: revision < 3 }
-}
-
-/** 回給 planner／主 session 的報告：待問題目 → fail → unsure → 第 2 層標記，最後附指示句。 */
-export function formatReport(spec: Spec, state: { decision: 'write' | 'write-final'; askAllowed: boolean }): string {
+/** 回給 planner／主 session 的報告：待問題目 → 第 2 層標記，最後附指示句。 */
+export function formatReport(spec: Spec): string {
   const { checks } = spec
-  const text = new Map(spec.requirements.map(r => [r.id, r.text]))
   const lines: string[] = [
     `規格 ${spec.id}（第 ${checks.round} 輪，revision ${checks.revision}，共 ${spec.requirements.length} 條）`,
   ]
@@ -204,36 +130,72 @@ export function formatReport(spec: Spec, state: { decision: 'write' | 'write-fin
       lines.push(`- ${q.req_id}：${q.question}（選項：${q.options.join(' / ')}；建議：${q.options[q.recommended]}；理由：${q.why}）`)
     }
   }
-  const items = checks.layer3.items
-  for (const [verdict, title] of [['fail', '未通過（fail）'], ['unsure', '不確定（unsure）']] as const) {
-    const ids = Object.keys(items).filter(id => items[id]!.verdict === verdict)
-    if (!ids.length) continue
-    lines.push('', `${title}：`)
-    for (const id of ids) {
-      const a = items[id]!
-      const scores = [`single=${a.single_condition}`, `self=${a.self_contained}`, ...(a.testable !== undefined ? [`testable=${a.testable}`] : [])]
-      lines.push(`- ${id}（${scores.join(', ')}）${text.get(id) ?? ''}`)
-    }
-  }
   const flagged = Object.keys(checks.layer2).filter(id => checks.layer2[id]!.length)
   if (flagged.length) {
     lines.push('', '第 2 層標記：')
     for (const id of flagged) lines.push(`- ${id}：${checks.layer2[id]!.join('、')}`)
   }
 
-  const s = checks.layer3.status
-  if (s === 'partial-timeout') lines.push('', '第 3 層部分逾時：未回來的條目只有第 2 層結果')
-  else if (s !== 'ok') lines.push('', `第 3 層未執行：${s}`)
-
-  lines.push('', `剩餘自動重寫 ${Math.max(0, 3 - checks.round)} 輪；revision ${checks.revision}/3`)
-  // 刻意設計：「全部通過」只看已判定的條目；第 3 層未完整時（未執行／部分逾時）報告另有專行說明，不在此排除
-  // 每個 fail/unsure 條目都已列入 open_questions 時，宣告全部通過（planner 據此結束）
+  // 每個有第 2 層標記的條目都已列入 open_questions（或根本沒有標記）→ 宣告全部通過（planner 據此結束）
   const asked = new Set(spec.open_questions.map(q => q.req_id))
-  if (Object.entries(items).every(([id, a]) => a.verdict === 'pass' || asked.has(id))) lines.push('全部通過：沒有待重寫的條目')
-  if (state.decision === 'write-final') lines.push('已達重寫上限：停止修改，回報 spec_id 與未通過條目')
-  else lines.push('寫法問題自行重寫後帶 spec_id 再送出；需求問題列入 open_questions 並保留原條目')
-  if (!state.askAllowed) lines.push('不再提問，剩下的問題留在 open_questions，直接交 confirm')
+  lines.push('')
+  if (flagged.every(id => asked.has(id))) lines.push('全部通過：沒有待重寫的條目')
+  lines.push('寫法問題自行重寫後帶 spec_id 再送出；需求問題列入 open_questions 並保留原條目')
+  lines.push('第 2 層標記只是提示，判定為誤報可保留')
   return lines.join('\n')
+}
+
+const isPosInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
+
+/** 驗證 record_cold_read 的輸入；回傳所有錯誤。round 只驗正整數，輪數上限歸 SPEC_TAIL 管。 */
+export function validateColdRead(input: unknown): { ok: true; value: ColdReadInput } | { ok: false; errors: string[] } {
+  if (!isObj(input)) return { ok: false, errors: ['輸入必須是物件'] }
+  const errors: string[] = []
+  if (!isStr(input.spec_id) || !input.spec_id.trim()) errors.push('缺少 spec_id')
+  if (!isPosInt(input.round)) errors.push('round 須為正整數')
+  const comments: ColdReadComment[] = []
+  if (!Array.isArray(input.comments)) errors.push('comments 須為陣列')
+  else {
+    for (const [i, c] of input.comments.entries()) {
+      const label = `comments[${i}]`
+      if (!isObj(c)) {
+        errors.push(`${label} 必須是物件`)
+        continue
+      }
+      if (!isStr(c.text) || !c.text.trim()) errors.push(`${label}：text 不可為空`)
+      if (!isStr(c.disposition) || !DISPOSITIONS.includes(c.disposition)) errors.push(`${label}：disposition 須為 edit_brief／replan／rebut`)
+      if (!isStr(c.reason)) errors.push(`${label}：reason 須為字串`)
+      comments.push({ text: c.text as string, disposition: c.disposition as Disposition, reason: c.reason as string })
+    }
+  }
+  const unresolved: ColdReadUnresolved[] = []
+  if (!Array.isArray(input.unresolved)) errors.push('unresolved 須為陣列')
+  else {
+    for (const [i, u] of input.unresolved.entries()) {
+      const label = `unresolved[${i}]`
+      if (!isObj(u)) {
+        errors.push(`${label} 必須是物件`)
+        continue
+      }
+      for (const k of ['text', 'codex_argument', 'claude_argument'] as const) if (!isStr(u[k]) || !u[k].trim()) errors.push(`${label}：${k} 不可為空`)
+      unresolved.push({ text: u.text as string, codex_argument: u.codex_argument as string, claude_argument: u.claude_argument as string })
+    }
+  }
+  if (errors.length) return { ok: false, errors }
+  return { ok: true, value: { spec_id: input.spec_id as string, round: input.round as number, comments, unresolved } }
+}
+
+/** 只增不改：在 checks.cold_read 末尾加一筆，記下寫入當下規格的 round／revision；不動其他欄位、不改傳入物件。 */
+export function appendColdRead(spec: Spec, input: Omit<ColdReadInput, 'spec_id'>, at: string): Spec {
+  const entry: ColdReadEntry = {
+    round: input.round,
+    spec_round: spec.checks.round,
+    spec_revision: spec.checks.revision,
+    at,
+    comments: input.comments,
+    unresolved: input.unresolved,
+  }
+  return { ...spec, checks: { ...spec.checks, cold_read: [...(spec.checks.cold_read ?? []), entry] } }
 }
 
 /** `YYYYMMDD-HHMM-<slug>`（UTC）；slug 清理為 [a-z0-9-]，撞名加 -2、-3。 */

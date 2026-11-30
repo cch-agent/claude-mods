@@ -3,9 +3,8 @@ import { test, expect } from 'claude-code/testing'
 import {
   validateSpec,
   flagSuspicious,
-  buildItemRequest,
-  parseItemAnswer,
-  judgeItem,
+  validateColdRead,
+  appendColdRead,
   roundState,
   formatReport,
   makeSpecId,
@@ -99,68 +98,15 @@ test('flagSuspicious：正常句不誤標', () => {
   expect(flagSuspicious('register.ts 的 decideModel 在 0.35 時回傳 null')).toEqual([])
 })
 
-test('buildItemRequest：state 只含單條、testable 只在 test 條目', () => {
-  const t = buildItemRequest({ id: 'R1', text: 'foo 回傳 1', verify_by: 'test' })
-  expect(t.model).toBe('jev-latest')
-  expect(t.state).toEqual({ requirement: 'foo 回傳 1', verify_by: 'test' })
-  expect(Object.keys(t.questions).sort()).toEqual(['self_contained', 'single_condition', 'testable'])
-  for (const vb of ['jev', 'agent'] as const) {
-    const r = buildItemRequest({ id: 'R2', text: 'x', verify_by: vb })
-    expect(Object.keys(r.questions).sort()).toEqual(['self_contained', 'single_condition'])
-    expect(Object.keys(r.state).sort()).toEqual(['requirement', 'verify_by'])
-  }
-  expect(JSON.stringify(t.questions)).toContain('`requirement`')
-})
+const checks = (o: Partial<Checks>): Checks => ({ round: 1, revision: 1, agent: 'a1', layer2: {}, ...o })
 
-const ans = (o: Record<string, number | undefined>) =>
-  JSON.stringify({ answers: Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, { type: 'noul', noul: v }])) })
-
-test('parseItemAnswer：正常、缺欄位、超出範圍', () => {
-  expect(parseItemAnswer(ans({ single_condition: 0.9, self_contained: 0.4 }), 'jev')).toEqual({ single_condition: 0.9, self_contained: 0.4 })
-  expect(parseItemAnswer(ans({ single_condition: 0.9, self_contained: 0.4, testable: 0.2 }), 'test')).toEqual({ single_condition: 0.9, self_contained: 0.4, testable: 0.2 })
-  // 非 test 條目忽略 testable
-  expect(parseItemAnswer(ans({ single_condition: 0.9, self_contained: 0.4, testable: 0.2 }), 'agent')).toEqual({ single_condition: 0.9, self_contained: 0.4 })
-  expect(parseItemAnswer(ans({ single_condition: 0.9, self_contained: 0.4 }), 'test')).toBe(null)
-  expect(parseItemAnswer(ans({ single_condition: 0.9 }), 'jev')).toBe(null)
-  expect(parseItemAnswer(ans({ single_condition: 1.1, self_contained: 0.4 }), 'jev')).toBe(null)
-  expect(parseItemAnswer(ans({ single_condition: -0.1, self_contained: 0.4 }), 'jev')).toBe(null)
-  expect(parseItemAnswer(ans({ single_condition: 0, self_contained: 1 }), 'jev')).toEqual({ single_condition: 0, self_contained: 1 })
-  expect(parseItemAnswer('not json', 'jev')).toBe(null)
-  expect(parseItemAnswer('null', 'jev')).toBe(null)
-  expect(parseItemAnswer('{}', 'jev')).toBe(null)
-  expect(parseItemAnswer(JSON.stringify({ answers: { single_condition: { noul: '0.9' }, self_contained: { noul: 0.9 } } }), 'jev')).toBe(null)
-})
-
-test('judgeItem：邊界 0.35/0.65 與不確定帶', () => {
-  expect(judgeItem({ single_condition: 0.9, self_contained: 0.9 })).toBe('pass')
-  expect(judgeItem({ single_condition: 0.65, self_contained: 0.65 })).toBe('pass')
-  expect(judgeItem({ single_condition: 0.64, self_contained: 0.9 })).toBe('unsure')
-  expect(judgeItem({ single_condition: 0.36, self_contained: 0.9 })).toBe('unsure')
-  expect(judgeItem({ single_condition: 0.35, self_contained: 0.9 })).toBe('fail')
-  expect(judgeItem({ single_condition: 0.5, self_contained: 0.1 })).toBe('fail') // fail 優先於 unsure
-  expect(judgeItem({ single_condition: 0.9, self_contained: 0.9, testable: 0.5 })).toBe('unsure')
-  expect(judgeItem({ single_condition: 0.9, self_contained: 0.9, testable: 0.2 })).toBe('fail')
-  expect(judgeItem({ single_condition: 0.9, self_contained: 0.9, testable: 0.9 })).toBe('pass')
-})
-
-const checks = (o: Partial<Checks>): Checks => ({ round: 1, revision: 1, agent: 'a1', layer2: {}, layer3: { status: 'ok', items: {} }, ...o })
-
-test('roundState：首送與同 agent 輪數', () => {
-  expect(roundState(undefined, 'a1')).toEqual({ round: 1, revision: 1, decision: 'write', askAllowed: true })
-  expect(roundState(checks({ round: 1 }), 'a1')).toEqual({ round: 2, revision: 1, decision: 'write', askAllowed: true })
-  expect(roundState(checks({ round: 2 }), 'a1')).toEqual({ round: 3, revision: 1, decision: 'write-final', askAllowed: true })
-  expect(roundState(checks({ round: 3 }), 'a1')).toEqual({ round: 4, revision: 1, decision: 'reject', askAllowed: true })
-  expect(roundState(checks({ round: 4 }), 'a1').decision).toBe('reject')
-})
-
-test('roundState：換 agent、revision 上限', () => {
-  expect(roundState(checks({ round: 3, revision: 1 }), 'a2')).toEqual({ round: 1, revision: 2, decision: 'write', askAllowed: true })
-  expect(roundState(checks({ round: 2, revision: 2 }), 'main')).toEqual({ round: 1, revision: 3, decision: 'write', askAllowed: false })
-  expect(roundState(checks({ round: 1, revision: 3 }), 'a1')).toEqual({ round: 2, revision: 3, decision: 'write', askAllowed: false })
-  // revision 硬上限：換 agent 後 revision 達 4 → reject
-  expect(roundState(checks({ round: 1, revision: 3 }), 'a2')).toEqual({ round: 1, revision: 4, decision: 'reject', askAllowed: false })
-  // 換 agent 後 round 3 不受之前輪數影響
-  expect(roundState(checks({ round: 4, revision: 1, agent: 'a1' }), 'a2').decision).toBe('write')
+test('roundState：首送、同 agent 累加、換 agent 重算且無上限', () => {
+  expect(roundState(undefined, 'a1')).toEqual({ round: 1, revision: 1 })
+  expect(roundState(checks({ round: 1 }), 'a1')).toEqual({ round: 2, revision: 1 })
+  expect(roundState(checks({ round: 3 }), 'a1')).toEqual({ round: 4, revision: 1 })
+  expect(roundState(checks({ round: 9, revision: 5 }), 'a1')).toEqual({ round: 10, revision: 5 })
+  expect(roundState(checks({ round: 3, revision: 1 }), 'a2')).toEqual({ round: 1, revision: 2 })
+  expect(roundState(checks({ round: 1, revision: 3 }), 'a2')).toEqual({ round: 1, revision: 4 })
 })
 
 const spec = (o: Partial<Spec> = {}): Spec => ({
@@ -171,76 +117,97 @@ const spec = (o: Partial<Spec> = {}): Spec => ({
   intent: 'i',
   requirements: [
     { id: 'R1', text: '第一條', verify_by: 'test' },
-    { id: 'R2', text: '第二條', verify_by: 'jev' },
+    { id: 'R2', text: '第二條', verify_by: 'diff' },
     { id: 'R3', text: '第三條', verify_by: 'agent' },
     { id: 'R4', text: '第四條', verify_by: 'agent' },
   ],
   out_of_scope: [],
   open_questions: [{ req_id: 'R4', question: '上限多少？', options: ['10', '20'], recommended: 1, why: '簡報沒寫' }],
-  checks: checks({
-    round: 1,
-    layer2: { R1: ['conjunction:且'], R2: [] },
-    layer3: {
-      status: 'ok',
-      items: {
-        R1: { single_condition: 0.5, self_contained: 0.9, testable: 0.8, verdict: 'unsure' },
-        R2: { single_condition: 0.1, self_contained: 0.9, verdict: 'fail' },
-        R3: { single_condition: 0.9, self_contained: 0.9, verdict: 'pass' },
-      },
-    },
-  }),
+  checks: checks({ round: 1, layer2: { R1: ['conjunction:且'], R2: [] } }),
   ...o,
 })
 
-test('formatReport：排序與指示句', () => {
-  const r = formatReport(spec(), { decision: 'write', askAllowed: true })
-  const at = (s: string) => r.indexOf(s)
-  expect(at('待問題目')).toBeGreaterThan(-1)
-  expect(at('待問題目')).toBeLessThan(at('未通過'))
-  expect(at('未通過')).toBeLessThan(at('不確定'))
-  expect(at('不確定')).toBeLessThan(at('第 2 層標記'))
+test('formatReport：排序、標記與指示句', () => {
+  const r = formatReport(spec())
+  expect(r.indexOf('待問題目')).toBeGreaterThan(-1)
+  expect(r.indexOf('待問題目')).toBeLessThan(r.indexOf('第 2 層標記'))
   expect(r).toContain('R4：上限多少？')
-  expect(r).toContain('R2')
-  expect(r).toContain('第二條')
-  expect(r).toContain('conjunction:且')
-  expect(r).not.toContain('R3（') // pass 不列出
-  expect(r).toContain('剩餘自動重寫 2 輪')
-  expect(r).toContain('revision 1/3')
+  expect(r).toContain('R1：conjunction:且')
+  expect(r).not.toContain('R2：') // 空標記不列
   expect(r).toContain('帶 spec_id 再送出')
+  expect(r).toContain('第 2 層標記只是提示，判定為誤報可保留')
   expect(r).not.toContain('已達重寫上限')
   expect(r).not.toContain('不再提問')
-  expect(r).not.toContain('第 3 層未執行')
+  expect(r).not.toContain('第 3 層')
 })
 
-test('formatReport：write-final、askAllowed=false、第 3 層狀態', () => {
-  const final = formatReport(spec({ checks: checks({ round: 3 }) }), { decision: 'write-final', askAllowed: true })
-  expect(final).toContain('已達重寫上限：停止修改，回報 spec_id 與未通過條目')
-  expect(final).toContain('剩餘自動重寫 0 輪')
-  expect(final).not.toContain('帶 spec_id 再送出')
-  const noAsk = formatReport(spec({ checks: checks({ revision: 3 }) }), { decision: 'write', askAllowed: false })
-  expect(noAsk).toContain('不再提問，剩下的問題留在 open_questions，直接交 confirm')
-  const skipped = formatReport(spec({ checks: checks({ layer3: { status: 'skipped:no-key', items: {} } }) }), { decision: 'write', askAllowed: true })
-  expect(skipped).toContain('第 3 層未執行：skipped:no-key')
-  const partial = formatReport(spec({ checks: checks({ layer3: { status: 'partial-timeout', items: {} } }) }), { decision: 'write', askAllowed: true })
-  expect(partial).toContain('部分逾時')
+test('formatReport：無標記 → 全部通過（R12、R12b、R13）', () => {
+  const r = formatReport(spec({ open_questions: [], checks: checks({ layer2: { R1: [] } }) }))
+  expect(r).toContain('全部通過')
+  expect(r).not.toContain('已達重寫上限')
+  expect(r).not.toContain('第 3 層')
 })
 
-test('formatReport：鎖住 planner 判斷結束用的關鍵字', () => {
-  // 有 fail/unsure 且未列入 open_questions → 不含「全部通過」
-  expect(formatReport(spec(), { decision: 'write', askAllowed: true })).not.toContain('全部通過')
-  // 全 pass → 含「全部通過」
-  const allPass = spec({ open_questions: [], checks: checks({ layer3: { status: 'ok', items: { R1: { single_condition: 0.9, self_contained: 0.9, testable: 0.9, verdict: 'pass' } } } }) })
-  expect(formatReport(allPass, { decision: 'write', askAllowed: true })).toContain('全部通過')
-  // fail/unsure 皆已列入 open_questions → 含「全部通過」
-  const asked = spec({
-    open_questions: [
-      { req_id: 'R1', question: 'q', options: ['a', 'b'], recommended: 0, why: 'w' },
-      { req_id: 'R2', question: 'q', options: ['a', 'b'], recommended: 0, why: 'w' },
-    ],
-  })
-  expect(formatReport(asked, { decision: 'write', askAllowed: true })).toContain('全部通過')
-  expect(formatReport(spec(), { decision: 'write-final', askAllowed: true })).toContain('已達重寫上限')
-  expect(formatReport(spec(), { decision: 'write', askAllowed: false })).toContain('不再提問')
+test('formatReport：有未列入 open_questions 的標記 → 不含全部通過（R14）', () => {
+  expect(formatReport(spec({ open_questions: [], checks: checks({ layer2: { R1: ['long:81'] } }) }))).not.toContain('全部通過')
+  // 標記條目都已列入 open_questions → 全部通過
+  const asked = spec({ open_questions: [{ req_id: 'R1', question: 'q', options: ['a', 'b'], recommended: 0, why: 'w' }], checks: checks({ layer2: { R1: ['long:81'] } }) })
+  expect(formatReport(asked)).toContain('全部通過')
+})
+
+test('validateSpec：verify_by diff 合法、jev 正規化為 diff、未知值報錯（R16–R18）', () => {
+  const one = (vb: string) => ({ ...goodInput(), requirements: [{ id: 'R1', text: 't', verify_by: vb }] })
+  expect(validateSpec(one('diff')).ok).toBe(true)
+  const r = validateSpec(one('jev'))
+  expect(r.ok).toBe(true)
+  if (r.ok) expect(r.value.requirements[0]!.verify_by).toBe('diff')
+  expect(errorsOf(one('foo')).join()).toContain('verify_by 須為 test／diff／agent')
+})
+
+const coldInput = (o: object = {}) => ({
+  spec_id: 's1',
+  round: 1,
+  comments: [{ text: 'c1', disposition: 'rebut', reason: 'r' }],
+  unresolved: [{ text: 'u', codex_argument: 'u1', claude_argument: 'v1' }],
+  ...o,
+})
+
+test('validateColdRead：合法與各種錯誤', () => {
+  const r = validateColdRead(coldInput())
+  expect(r.ok).toBe(true)
+  if (r.ok) expect(r.value).toEqual(coldInput())
+  expect(validateColdRead(coldInput({ comments: [], unresolved: [] })).ok).toBe(true)
+  expect(validateColdRead(null).ok).toBe(false)
+  const errs = (o: object) => { const x = validateColdRead(coldInput(o)); return x.ok ? '' : x.errors.join() }
+  expect(errs({ spec_id: '' })).toContain('spec_id')
+  expect(errs({ round: 0 })).toContain('round')
+  expect(errs({ round: 1.5 })).toContain('round')
+  expect(errs({ round: '1' })).toContain('round')
+  expect(errs({ comments: 'x' })).toContain('comments')
+  expect(errs({ comments: [{ text: 'c', disposition: 'nope', reason: 'r' }] })).toContain('disposition')
+  expect(errs({ comments: [{ text: '', disposition: 'replan', reason: 'r' }] })).toContain('text')
+  expect(errs({ comments: [{ text: 'c', disposition: 'replan' }] })).toContain('reason')
+  expect(errs({ unresolved: [{ text: 'u', codex_argument: 'a' }] })).toContain('claude_argument')
+  expect(errs({ unresolved: 1 })).toContain('unresolved')
+  for (const d of ['edit_brief', 'replan', 'rebut']) expect(validateColdRead(coldInput({ comments: [{ text: 'c', disposition: d, reason: '' }] })).ok).toBe(true)
+})
+
+test('appendColdRead：只增不改、記下規格版次、不動其他欄位', () => {
+  const base = spec({ checks: checks({ round: 2, revision: 3, agent: 'a9', layer2: { R1: [] } }) })
+  const snapshot = JSON.stringify(base)
+  const v = coldInput() as { spec_id: string; round: number; comments: never[]; unresolved: never[] }
+  const once = appendColdRead(base, v, '2026-11-30T00:00:00Z')
+  expect(JSON.stringify(base)).toBe(snapshot) // 不改傳入物件
+  expect(once.checks.cold_read).toEqual([{ round: 1, spec_round: 2, spec_revision: 3, at: '2026-11-30T00:00:00Z', comments: v.comments, unresolved: v.unresolved }])
+  expect(once.status).toBe('draft')
+  expect(once.checks.round).toBe(2)
+  expect(once.checks.revision).toBe(3)
+  expect(once.checks.agent).toBe('a9')
+  // 同為第 1 輪的兩筆並存
+  const twice = appendColdRead(once, { ...v, comments: [{ text: 'c2', disposition: 'replan', reason: '' }] as never[] }, '2026-11-30T00:01:00Z')
+  expect(twice.checks.cold_read!.length).toBe(2)
+  expect(JSON.stringify(twice.checks.cold_read)).toContain('c2')
+  expect(JSON.stringify(twice.checks.cold_read)).toContain('c1')
 })
 
 test('makeSpecId：格式、清理 slug、撞名', () => {
