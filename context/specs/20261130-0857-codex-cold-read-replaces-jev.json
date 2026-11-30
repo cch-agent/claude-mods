@@ -292,7 +292,12 @@
     },
     {
       "id": "R45",
-      "text": "SPEC_TAIL 寫明規格經 planner 重新送出後，冷讀從第 1 輪重算",
+      "text": "`prompts.ts` 的 SPEC_TAIL 寫明：冷讀討論中因 Codex 意見重派 planner、重送規格，輪數續算不歸零",
+      "verify_by": "jev"
+    },
+    {
+      "id": "R45b",
+      "text": "`prompts.ts` 的 SPEC_TAIL 寫明：冷讀只在使用者於確認階段要求修改、重新拆題後，才從第 1 輪重算",
       "verify_by": "jev"
     },
     {
@@ -344,6 +349,11 @@
       "id": "R53b",
       "text": "`context/system1-phase2-design.md` 第 1 行含「已部分被」與 ADR 0001 的路徑",
       "verify_by": "jev"
+    },
+    {
+      "id": "R54",
+      "text": "`system1/hooks/prompts.ts` 的 SPEC_TAIL 中執行 `codex exec` 的指令接上 `< /dev/null`",
+      "verify_by": "jev"
     }
   ],
   "out_of_scope": [
@@ -354,9 +364,9 @@
   ],
   "open_questions": [],
   "checks": {
-    "round": 3,
-    "revision": 2,
-    "agent": "a892bf7a7699d10c4",
+    "round": 2,
+    "revision": 3,
+    "agent": "a362bffed5c6e2727",
     "layer2": {
       "R1": [],
       "R1b": [],
@@ -416,6 +426,7 @@
       "R43": [],
       "R44": [],
       "R45": [],
+      "R45b": [],
       "R46": [],
       "R47": [],
       "R48": [],
@@ -425,181 +436,182 @@
       "R52": [],
       "R52b": [],
       "R53": [],
-      "R53b": []
+      "R53b": [],
+      "R54": []
     },
     "layer3": {
       "status": "ok",
       "items": {
-        "R1b": {
-          "single_condition": 0.81,
-          "self_contained": 0.76,
-          "verdict": "pass"
-        },
         "R3": {
-          "single_condition": 0.78,
-          "self_contained": 0.76,
-          "verdict": "pass"
-        },
-        "R2": {
-          "single_condition": 0.85,
-          "self_contained": 0.8,
-          "verdict": "pass"
-        },
-        "R1": {
-          "single_condition": 0.81,
-          "self_contained": 0.81,
-          "verdict": "pass"
-        },
-        "R3b": {
-          "single_condition": 0.71,
-          "self_contained": 0.81,
-          "verdict": "pass"
-        },
-        "R6": {
-          "single_condition": 0.33,
-          "self_contained": 0.47,
-          "testable": 0.81,
-          "verdict": "fail"
-        },
-        "R4": {
-          "single_condition": 0.95,
-          "self_contained": 0.87,
-          "verdict": "pass"
-        },
-        "R5": {
-          "single_condition": 0.95,
+          "single_condition": 0.79,
           "self_contained": 0.78,
           "verdict": "pass"
         },
+        "R1b": {
+          "single_condition": 0.78,
+          "self_contained": 0.78,
+          "verdict": "pass"
+        },
+        "R1": {
+          "single_condition": 0.79,
+          "self_contained": 0.81,
+          "verdict": "pass"
+        },
+        "R2": {
+          "single_condition": 0.84,
+          "self_contained": 0.79,
+          "verdict": "pass"
+        },
+        "R3b": {
+          "single_condition": 0.76,
+          "self_contained": 0.76,
+          "verdict": "pass"
+        },
+        "R5": {
+          "single_condition": 0.94,
+          "self_contained": 0.78,
+          "verdict": "pass"
+        },
+        "R4": {
+          "single_condition": 0.96,
+          "self_contained": 0.86,
+          "verdict": "pass"
+        },
+        "R6": {
+          "single_condition": 0.37,
+          "self_contained": 0.49,
+          "testable": 0.83,
+          "verdict": "unsure"
+        },
+        "R7": {
+          "single_condition": 0.49,
+          "self_contained": 0.6,
+          "testable": 0.81,
+          "verdict": "unsure"
+        },
         "R9": {
-          "single_condition": 0.39,
-          "self_contained": 0.73,
-          "testable": 0.82,
+          "single_condition": 0.4,
+          "self_contained": 0.74,
+          "testable": 0.81,
           "verdict": "unsure"
         },
         "R10": {
           "single_condition": 0.73,
-          "self_contained": 0.53,
+          "self_contained": 0.56,
           "testable": 0.65,
           "verdict": "unsure"
         },
-        "R7": {
-          "single_condition": 0.46,
-          "self_contained": 0.71,
-          "testable": 0.77,
-          "verdict": "unsure"
-        },
         "R8": {
-          "single_condition": 0.18,
-          "self_contained": 0.52,
-          "testable": 0.58,
+          "single_condition": 0.17,
+          "self_contained": 0.44,
+          "testable": 0.55,
           "verdict": "fail"
         },
         "R11": {
-          "single_condition": 0.85,
+          "single_condition": 0.8,
           "self_contained": 0.8,
-          "verdict": "pass"
-        },
-        "R11c": {
-          "single_condition": 0.83,
-          "self_contained": 0.8,
-          "verdict": "pass"
-        },
-        "R12": {
-          "single_condition": 0.73,
-          "self_contained": 0.75,
-          "testable": 0.86,
           "verdict": "pass"
         },
         "R11b": {
+          "single_condition": 0.86,
+          "self_contained": 0.84,
+          "verdict": "pass"
+        },
+        "R11c": {
           "single_condition": 0.84,
-          "self_contained": 0.82,
+          "self_contained": 0.77,
+          "verdict": "pass"
+        },
+        "R12": {
+          "single_condition": 0.76,
+          "self_contained": 0.74,
+          "testable": 0.85,
+          "verdict": "pass"
+        },
+        "R12b": {
+          "single_condition": 0.75,
+          "self_contained": 0.75,
+          "testable": 0.82,
           "verdict": "pass"
         },
         "R13": {
-          "single_condition": 0.64,
-          "self_contained": 0.84,
+          "single_condition": 0.61,
+          "self_contained": 0.82,
           "testable": 0.9,
           "verdict": "unsure"
         },
         "R14": {
-          "single_condition": 0.73,
-          "self_contained": 0.75,
-          "testable": 0.83,
-          "verdict": "pass"
-        },
-        "R12b": {
-          "single_condition": 0.74,
-          "self_contained": 0.77,
-          "testable": 0.82,
+          "single_condition": 0.75,
+          "self_contained": 0.74,
+          "testable": 0.87,
           "verdict": "pass"
         },
         "R15": {
-          "single_condition": 0.55,
-          "self_contained": 0.79,
-          "testable": 0.92,
-          "verdict": "unsure"
-        },
-        "R17": {
-          "single_condition": 0.48,
-          "self_contained": 0.78,
-          "testable": 0.86,
+          "single_condition": 0.54,
+          "self_contained": 0.77,
+          "testable": 0.91,
           "verdict": "unsure"
         },
         "R16": {
-          "single_condition": 0.52,
-          "self_contained": 0.41,
-          "testable": 0.84,
+          "single_condition": 0.53,
+          "self_contained": 0.44,
+          "testable": 0.83,
+          "verdict": "unsure"
+        },
+        "R17": {
+          "single_condition": 0.49,
+          "self_contained": 0.81,
+          "testable": 0.9,
           "verdict": "unsure"
         },
         "R18": {
           "single_condition": 0.57,
-          "self_contained": 0.65,
-          "testable": 0.86,
+          "self_contained": 0.64,
+          "testable": 0.85,
           "verdict": "unsure"
         },
         "R19": {
-          "single_condition": 0.71,
-          "self_contained": 0.82,
+          "single_condition": 0.73,
+          "self_contained": 0.84,
           "verdict": "pass"
         },
         "R20": {
-          "single_condition": 0.36,
-          "self_contained": 0.65,
-          "testable": 0.87,
+          "single_condition": 0.41,
+          "self_contained": 0.6,
+          "testable": 0.86,
           "verdict": "unsure"
         },
         "R20b": {
           "single_condition": 0.49,
-          "self_contained": 0.7,
-          "testable": 0.9,
+          "self_contained": 0.64,
+          "testable": 0.89,
           "verdict": "unsure"
         },
         "R21": {
-          "single_condition": 0.43,
-          "self_contained": 0.61,
-          "testable": 0.86,
+          "single_condition": 0.44,
+          "self_contained": 0.63,
+          "testable": 0.89,
           "verdict": "unsure"
         },
         "R22": {
-          "single_condition": 0.95,
-          "self_contained": 0.87,
+          "single_condition": 0.94,
+          "self_contained": 0.82,
           "verdict": "pass"
         },
         "R22b": {
-          "single_condition": 0.63,
-          "self_contained": 0.88,
+          "single_condition": 0.61,
+          "self_contained": 0.84,
           "verdict": "unsure"
         },
         "R23": {
           "single_condition": 0.92,
-          "self_contained": 0.84,
+          "self_contained": 0.79,
           "verdict": "pass"
         }
       }
     }
   },
   "supersedes": [],
-  "confirmed_at": "2026-11-30T09:22:03.536Z",
-  "base_commit": "c7cb9c90cd77bc7c21c223d1c463e1210cb199ea"
+  "confirmed_at": "2026-11-30T12:04:42.430Z",
+  "base_commit": "6ca640c7d4d4c4543111e4f9e7798f4026e1574e"
 }

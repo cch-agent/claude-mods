@@ -11,7 +11,7 @@
 1. 冷讀檢查三件事。使用者原話：「確認 1. 驗收規格沒有偏離本意 2. 驗收規格不會造成沒context的agent誤會 3. 驗收規格沒有模糊不輕的驗收條件」。
 2. 「偏離本意」有兩種比對：需求簡報是否忠於簡報裡附的使用者原話，以及規格是否忠於需求簡報。使用者選擇：「簡報＋使用者原話」。
 3. Codex 只讀得到該份需求簡報與該份規格，讀不到 repo 和對話。使用者選擇：「只給簡報與規格」。做法：建一個空的暫存目錄，只放這兩份檔案的副本，在裡面以唯讀 sandbox 執行 Codex。
-4. 呼叫方式不限 MCP，只要用 ChatGPT 訂閱額度即可。使用者原話：「只要走訂閱就好」。已查證：本機 codex-cli 0.172.0 為 `Logged in using ChatGPT`；`codex exec` 支援 `-s read-only`、`--output-schema`、`-o`、`codex exec resume <id>`；說明中沒有列出 `mcp-server` 子指令。mod runtime 的型別定義（`system1/.claude-plugin/types/claude-code/index.d.ts`）沒有執行外部程式的 API，所以由主 session 用 Bash 呼叫。
+4. 呼叫方式不限 MCP，只要用 ChatGPT 訂閱額度即可。使用者原話：「只要走訂閱就好」。已查證：本機 codex-cli 0.172.0 為 `Logged in using ChatGPT`；`codex exec` 支援 `-s read-only`、`--output-schema`、`-o`、`codex exec resume <id>`；說明中沒有列出 `mcp-server` 子指令。呼叫由主 session 用 Bash 執行（mod runtime 其實有 `$.process.run`，`register.ts` 已用來跑 git；2026-11-30 prototype 更正，原寫「沒有執行外部程式的 API」有誤，但仍維持由主 session 呼叫）。`codex exec` 必須接 `< /dev/null`，否則會等 stdin 卡住。
 5. Codex 有意見時，Claude 與 Codex 討論到彼此同意。使用者原話：「讓codex and claude code討論，到彼此同意為止」。
 6. 討論由主 session 主持。使用者選擇：「主 session 主持」。主 session 對每條意見只做三種處置之一：屬於需求簡報的問題，自己改簡報；屬於規格的問題，重派 `system1:planner`；不同意，回覆理由給 Codex。之後請 Codex 重審。每一輪 Codex 都要看得到前幾輪的意見與回覆。
 7. 討論最多 5 輪。第 5 輪後仍未同意的項目，列在確認清單最上方，附雙方論點，由使用者決定。使用者選擇：「最多 5 輪，未同意的交你決定」。
@@ -31,9 +31,11 @@
 17. `roundState` 的 `askAllowed`（revision 達 3 時回應「不再提問」）一併拿掉，不再限制 planner 提問的次數。使用者選擇：「一併拿掉」。
 18. `context/system1-phase2-design.md` 的內容不改，只在開頭加一行標註：「已部分被 `docs/adr/0001-codex-cold-read-replaces-jev.md` 取代」。使用者選擇：「不改內容，開頭加標註指向 ADR 0001」。
 
+19. 冷讀輪數：同一次冷讀討論中，因 Codex 意見而重派 planner、規格重新送出，輪數繼續累計，不歸零；只有使用者在確認階段要求修改、重新拆題後，冷讀才從第 1 輪重算。使用者選擇：「討論中重派不歸零」（2026-11-30，起因：原寫法讓 5 輪上限可被重派繞過）。
+
 ## 主 session 的例行假設（未經使用者逐條確認，冷讀時可挑戰）
 
-- 規格被重新送出後，冷讀從頭再做一次（輪數重算），舊的冷讀紀錄要保留成歷史。
+- 舊的冷讀紀錄要保留成歷史。
 - 寫入冷讀紀錄不算規格內容變更，不會觸發 `confirm_plan` 的「已更新，請重新確認」。
 - 拿掉 3 輪上限之後，planner 對 layer2 標記各處理一次就回報；判斷是誤報的標記可以保留，不必反覆送出到清空為止。
 - plugin 版本升到 0.5.0（schema 有變更，避免沿用快取的舊版）。
