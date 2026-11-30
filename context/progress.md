@@ -3,7 +3,10 @@
 ## 2026-11-30（system1：決定以 Codex 冷讀取代 Jev）
 - 調查 pikachu／handy-coach／law 的規格紀錄：Jev 三題檢查價值低（3 輪重寫不收斂、confirmed 條目約 2/3 未通過仍放行、抽查 fail 多為誤判），model 改寫無證據。決策見 `docs/adr/0001-codex-cold-read-replaces-jev.md`；用語見 `GLOSSARY.md`。
 - 需求簡報 `context/briefs/20261130-codex-cold-read.md`；規格 `context/specs/20261130-0857-codex-cold-read-replaces-jev.json`（68 條，2026-11-30 confirmed，base_commit c7cb9c9）。
-- 下一步：派 sonnet 實作（依全域 CLAUDE.md：實作一律 sonnet）。
+- 實作完成（分支 `feat/codex-cold-read`，merge 15c9f2e，system1 0.5.0）：本機 tickets T1–T5（`.scratch/codex-cold-read/`，未進版控）由 sonnet 在 worktree 以 TDD 實作；兩軸 code-review 後修 3 點（SPEC_TAIL 殘留「不再提問」、R34 指令字面、verify_by／disposition enum 改單一來源）。`claude plugin test system1` 82 pass。
+- 未做的 review 判斷題：handler 間「讀規格、找不到回錯」樣板重複、register.ts 職責偏多（約 430 行）。
+- 測試指令更正：`claude plugin test system1`（repo 根目錄）可在本機執行；2026-10-24「本機無法執行」已過時（那是指 `bun test`）。
+- 待辦：併回 main 並 push 後，各專案 `/plugin marketplace update cch` 更新 system1；`~/.claude/settings.json` 的 `TYPESAFE_API_KEY` 可由使用者自行移除；實際走一次冷讀流程驗證 SPEC_TAIL。
 - 另一份簡報（實作前 opus subagent 與 Codex 討論架構）尚未寫；可行性已由下方 prototype 驗證。
 - 已查證：codex-cli 0.172.0 以 ChatGPT 登入；`codex exec` 有 `-s read-only`、`--output-schema`、`-o`、`resume`；無 `mcp-server` 子指令。
 - 2026-11-30 prototype（分支 `prototype/codex-arch-discussion`，README 有結論）：主 session 主持 opus subagent 與 Codex 討論架構可行且有價值，2 輪收斂。架構提案 `system1/prototype-arch-discuss/proposal.md`（在該分支）可直接作為冷讀規格的實作設計。
