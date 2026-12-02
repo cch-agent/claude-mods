@@ -1,27 +1,76 @@
-// T3 填入：讀寫兩層設定（副作用）。
-import type { Layer } from './reviewer-config'
+// 讀寫兩層設定（副作用）。收 `$` 的一律用 function 宣告。
+import { parseLayer, resolveSettings, type Layer } from './reviewer-config'
 import type { Loaded } from './reviewer-types'
 
 export interface Paths { global: string; project: string | undefined }
 
-export async function paths($: any, _root: string): Promise<Paths> {
-  void $
-  throw new Error('T3: not implemented')
+export async function paths($: any, root: string): Promise<Paths> {
+  const home = await $.env.get('HOME')
+  if (!home) throw new Error('HOME 取不到')
+  const global = `${home}/.claude/reviewer.json`
+  const project = `${root}/.claude/reviewer.json`
+  return { global, project: project === global ? undefined : project }
 }
-export async function readLayers($: any, _p: Paths): Promise<{ global: Layer; project: Layer }> {
-  void $
-  throw new Error('T3: not implemented')
+
+/** undefined＝檔案不存在；存在但讀不到會 throw */
+async function readText($: any, path: string): Promise<string | undefined> {
+  const st = await $.fs.stat(path).catch(() => undefined)
+  if (!st) return undefined
+  return String(await $.fs.read(path))
 }
-export async function loadSettings($: any, _root: string): Promise<Loaded> {
-  void $
-  throw new Error('T3: not implemented')
+
+async function layerAt($: any, path: string | undefined, which: '全域檔' | '專案檔'): Promise<Layer> {
+  if (path === undefined) return { ok: true, raw: {} }
+  try {
+    return parseLayer(await readText($, path), path, which)
+  } catch (e) {
+    return { ok: false, error: `${which} ${path} 讀不到：${e instanceof Error ? e.message : String(e)}` }
+  }
 }
-export async function updateLayer(
+
+export async function readLayers($: any, p: Paths): Promise<{ global: Layer; project: Layer }> {
+  const [global, project] = await Promise.all([layerAt($, p.global, '全域檔'), layerAt($, p.project, '專案檔')])
+  return { global, project }
+}
+
+export async function loadSettings($: any, root: string): Promise<Loaded> {
+  const p = await paths($, root)
+  const l = await readLayers($, p)
+  if (!l.global.ok) return { ok: false, error: l.global.error }
+  if (!l.project.ok) return { ok: false, error: l.project.error }
+  return resolveSettings(l.global.raw, l.project.raw, p)
+}
+
+// 全域檔寫入序列：不與規格寫入序列巢狀
+let configWriteTail: Promise<unknown> = Promise.resolve()
+const withConfigWrite = <T>(fn: () => Promise<T>): Promise<T> => {
+  const run = configWriteTail.then(fn, fn)
+  configWriteTail = run.catch(() => undefined)
+  return run
+}
+
+async function doUpdate(
   $: any,
-  _path: string,
-  _which: '全域檔' | '專案檔',
-  _f: (raw: Record<string, unknown>) => Record<string, unknown>,
+  path: string,
+  which: '全域檔' | '專案檔',
+  f: (raw: Record<string, unknown>) => Record<string, unknown>,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  void $
-  throw new Error('T3: not implemented')
+  // 最終重讀；壞掉就不寫，避免覆蓋 tiers、custom
+  const layer = await layerAt($, path, which)
+  if (!layer.ok) return { ok: false, error: layer.error }
+  try {
+    await $.fs.write(path, JSON.stringify(f(layer.raw), null, 2) + '\n')
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: `${which} ${path} 寫入失敗：${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+export function updateLayer(
+  $: any,
+  path: string,
+  which: '全域檔' | '專案檔',
+  f: (raw: Record<string, unknown>) => Record<string, unknown>,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return withConfigWrite(() => doUpdate($, path, which, f))
 }
