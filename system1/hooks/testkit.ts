@@ -40,6 +40,8 @@ export type KitOpts = {
   git?: boolean
   /** mktemp -d 的上層目錄（預設 /tmp）；測試暫存目錄落在專案之下的防護時用 */
   tmpBase?: string
+  /** git rev-parse --show-toplevel 的輸出（預設 ROOT）；測 git root 等於 HOME 時用 */
+  gitRoot?: string
   /** http.fetch 的回覆；未給則任何 fetch 都算錯誤（並計數） */
   fetch?: (e: any) => { status: number; text: string } | Promise<{ status: number; text: string }>
 }
@@ -87,7 +89,7 @@ export function kit(on: any, o: KitOpts = {}): Kit {
     const a = argv.join(' ')
     if (a === 'git rev-parse --show-toplevel') {
       if (o.git === false) throw new Error('no git')
-      return ok({ exitCode: 0, stdout: ROOT + '\n', stderr: '' })
+      return ok({ exitCode: 0, stdout: (o.gitRoot ?? ROOT) + '\n', stderr: '' })
     }
     if (a === 'git rev-parse HEAD') return ok({ exitCode: 0, stdout: 'abc123\n', stderr: '' })
     if (argv[0] === 'mktemp' && argv[1] === '-d') {
@@ -227,6 +229,15 @@ export type World = {
   agyIn?: boolean
   /** 不建立規格檔 */
   noSpec?: boolean
+  /** 規格檔的 status（預設 confirmed） */
+  status?: string
+  /** 規格檔已固定的 checks.reviewer */
+  pin?: unknown
+  /** 規格檔 checks 的額外欄位（例如已有的 cold_read） */
+  checks?: Record<string, unknown>
+  /** spawn 開始前等待這個 promise（用來在審查者執行期間插入別的呼叫） */
+  gate?: Promise<void>
+  gitRoot?: string
   tmpBase?: string
   reply?: Reply | ((snap: SpawnSnapshot) => Reply)
   fetch?: KitOpts['fetch']
@@ -243,8 +254,8 @@ export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
   if (w.agy !== undefined) files[AGY_FILE] = asText(w.agy)
   if (!w.noSpec) {
     files[`${ROOT}/context/specs/${SPEC_ID}.json`] = JSON.stringify({
-      schema: 1, id: SPEC_ID, status: 'confirmed', created_at: '2026-01-01T00:00:00.000Z', intent: 'i',
-      requirements: [], out_of_scope: [], open_questions: [], checks: { round: 1, revision: 1, agent: 'x', layer2: {} },
+      schema: 1, id: SPEC_ID, status: w.status ?? 'confirmed', created_at: '2026-01-01T00:00:00.000Z', intent: 'i',
+      requirements: [], out_of_scope: [], open_questions: [], checks: { round: 1, revision: 1, agent: 'x', layer2: {}, ...w.checks, ...(w.pin !== undefined ? { reviewer: w.pin } : {}) },
     })
   }
   const k = kit(on, {
@@ -252,6 +263,7 @@ export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
     env: { HOME, ...w.env },
     answer: w.answer,
     tmpBase: w.tmpBase,
+    gitRoot: w.gitRoot,
     fetch: w.fetch,
     run: argv => {
       const a = argv.join(' ')
@@ -261,7 +273,8 @@ export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
       if (a.endsWith('agy models')) return { exitCode: w.agyIn === false ? 1 : 0 }
       return undefined
     },
-    spawn: snap => {
+    spawn: async snap => {
+      await w.gate
       const r = typeof w.reply === 'function' ? w.reply(snap) : (w.reply ?? {})
       const script: SpawnScript = { code: r.code ?? 0, hang: r.hang, fail: r.fail }
       const isCodex = snap.argv.includes('codex')
@@ -306,3 +319,19 @@ export const stripEnv = (argv: string[]): string[] => {
 export const adjacent = (argv: string[], a: string, b: string) => argv.some((x, i) => x === a && argv[i + 1] === b)
 /** 失敗回傳中某審查者的狀態行（「- 名稱：…」） */
 export const rowOf = (text: string, name: string) => text.split('\n').find(l => l.startsWith(`- ${name}：`))
+
+export const SPEC_FILE = `${ROOT}/context/specs/${SPEC_ID}.json`
+/** 記憶體檔案系統中的規格檔 */
+export const specOf = (k: Kit): any => JSON.parse(k.files.get(SPEC_FILE)!)
+/** 規格檔寫入次數 */
+export const specWrites = (k: Kit): number => k.wrote.filter(w => w.path === SPEC_FILE).length
+export const COLD = { kind: 'cold_read', spec_id: SPEC_ID, item_count: 1 }
+export const TS_KEY = { TYPESAFE_API_KEY: 'tk' }
+/** Jev 回覆 needs_deep_reasoning 機率 n */
+export const jev = (n: number): Pick<World, 'fetch'> => ({
+  fetch: () => ({ status: 200, text: JSON.stringify({ answers: { needs_deep_reasoning: { noul: n } } }) }),
+})
+/** 記憶體中全域檔的內容（不存在為 undefined） */
+export const globalOf = (k: Kit): any => (k.files.has(GLOBAL_FILE) ? JSON.parse(k.files.get(GLOBAL_FILE)!) : undefined)
+/** 寫入 reviewer.json（全域或專案）的次數 */
+export const configWrites = (k: Kit): number => k.wrote.filter(w => w.path.endsWith('/.claude/reviewer.json')).length

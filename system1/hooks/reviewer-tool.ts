@@ -1,13 +1,13 @@
 // run_reviewer 主流程（design.md 第 4 節）。收 `$` 的一律用 function 宣告。
-// T6 之後要接線：步驟 2 的固定／併發、步驟 4 的 chooseReviewer（取代下方 chooseSimple）、步驟 6 的 consent、步驟 10 的 persistPin。
 import { buildInvocation, buildPrompt } from './reviewer-cli'
 import { formatFailure, formatInputError, formatSuccess, judge } from './reviewer-result'
 import { execute } from './reviewer-run'
 import { loadSettings } from './reviewer-settings'
 import { allStatuses, readSecrets, statusOf } from './reviewer-status'
 import { pickTier } from './reviewer-tier'
-import { KINDS, type Choice, type Kind, type RunInput, type Settings } from './reviewer-types'
-import { SPEC_ID_RE, readSpec } from './spec-store'
+import { chooseReviewer, consent, persistPin } from './reviewer-select'
+import { KINDS, type Kind, type PinnedReviewer, type RunInput } from './reviewer-types'
+import { SPEC_ID_RE, pinEpoch, readSpec } from './spec-store'
 
 export const RUN_DESCRIPTION =
   '請外部審查者（依設定為 Codex、Grok、Gemini 或自訂 CLI）審閱內容並回傳意見。需要外部審查者意見時呼叫 run_reviewer。' +
@@ -56,23 +56,48 @@ function parseInput(e: any): { ok: true; input: RunInput } | { ok: false; reason
   return { ok: true, input }
 }
 
-/** 步驟 4（T5 版）：只讀設定。改選與固定由 T6 的 chooseReviewer 接手 */
-function chooseSimple(input: RunInput, s: Settings): { ok: true; choice: Choice } | { ok: false; reason: string } {
-  if (input.reviewer !== undefined) return { ok: false, reason: '尚未支援改選審查者' }
-  const choice: Choice = { reviewer: s.reviewer, billing: s.billing, source: 'settings' }
-  if (s.model !== undefined) choice.model = s.model
-  return { ok: true, choice }
+/** 步驟 2：checks.reviewer 的形狀檢查（檔案內容不可信） */
+function pinShape(v: unknown): PinnedReviewer | undefined {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  if (!isStr(o.reviewer) || o.reviewer === '' || (o.billing !== 'sub' && o.billing !== 'api')) return undefined
+  for (const k of ['model', 'effort']) if (o[k] !== undefined && (!isStr(o[k]) || o[k] === '')) return undefined
+  const pin: PinnedReviewer = { reviewer: o.reviewer, billing: o.billing }
+  if (o.model !== undefined) pin.model = o.model as string
+  if (o.effort !== undefined) pin.effort = o.effort as string
+  return pin
 }
+
+// 同一規格同時只允許一個 cold_read 在跑
+const coldRunning = new Set<string>()
 
 export async function runReviewer($: any, e: any, signal: AbortSignal, root: string): Promise<string> {
   const parsed = parseInput(e)
   if (!parsed.ok) return formatInputError(parsed.reason)
   const input = parsed.input
+  if (input.kind !== 'cold_read') return runCore($, input, undefined, 0, signal, root)
 
-  if (input.kind === 'cold_read' && !(await readSpec($, root, input.spec_id!))) {
-    return formatInputError(`找不到規格 ${input.spec_id}`)
+  // 步驟 2：讀規格、取固定、記下 epoch；同規格已有冷讀在跑則拒絕
+  const id = input.spec_id!
+  const spec = await readSpec($, root, id)
+  if (!spec) return formatInputError(`找不到規格 ${id}`)
+  let pinned: PinnedReviewer | undefined
+  if (spec.checks.reviewer !== undefined) {
+    pinned = pinShape(spec.checks.reviewer)
+    if (!pinned) return formatInputError(`規格 ${id} 的 checks.reviewer 格式不合，無法使用`)
   }
+  if (pinned && input.reviewer !== undefined) return formatInputError('此規格已固定審查者，不可改選')
+  const epoch = pinEpoch(id)
+  if (coldRunning.has(id)) return formatInputError(`規格 ${id} 已有冷讀正在執行`)
+  coldRunning.add(id)
+  try {
+    return await runCore($, input, pinned, epoch, signal, root)
+  } finally {
+    coldRunning.delete(id)
+  }
+}
 
+async function runCore($: any, input: RunInput, pinned: PinnedReviewer | undefined, epoch: number, signal: AbortSignal, root: string): Promise<string> {
   let loaded
   try {
     loaded = await loadSettings($, root)
@@ -82,7 +107,7 @@ export async function runReviewer($: any, e: any, signal: AbortSignal, root: str
   if (!loaded.ok) return formatInputError(loaded.error)
   const settings = loaded.settings
 
-  const chosen = chooseSimple(input, settings)
+  const chosen = chooseReviewer(input, pinned, settings)
   if (!chosen.ok) return formatInputError(chosen.reason)
   let choice = chosen.choice
 
@@ -97,10 +122,9 @@ export async function runReviewer($: any, e: any, signal: AbortSignal, root: str
     if (!custom[choice.billing]?.length) return fail(`自訂審查者 ${choice.reviewer} 不支援 ${choice.billing} 計費`)
   }
 
-  // 步驟 6（T5 版）：設定來源的 api 在專案層生效而專案尚未核准 → 不詢問、不執行（詢問與寫入核准由 T6 的 consent 接手）
-  if (choice.billing === 'api' && settings.projectEffective && !settings.approved.includes(root)) {
-    return fail('專案層設定使用 api 計費，但此專案尚未核准')
-  }
+  // 步驟 6：詢問（固定與訂閱不問；改選＋api 一律問；設定＋api 且專案層生效而未核准才問）
+  const agreed = await consent($, root, choice, settings)
+  if (!agreed.ok) return fail(agreed.reason)
 
   // 步驟 7：可用狀態
   const verdict = (await statusOf($, choice.reviewer, settings))[choice.billing]
@@ -124,6 +148,15 @@ export async function runReviewer($: any, e: any, signal: AbortSignal, root: str
   if (!r.ok) return fail(r.reason, r.tail)
   const v = judge(input.kind, r.output)
   if (!v.ok) return fail(v.reason, r.output.slice(-2000))
+
+  // 步驟 10：第 1 輪冷讀成功才固定；固定的是實際帶出的 model／effort
+  if (input.kind === 'cold_read' && pinned === undefined) {
+    const pin: PinnedReviewer = { reviewer: choice.reviewer, billing: choice.billing }
+    if (r.applied.model !== undefined) pin.model = r.applied.model
+    if (r.applied.effort !== undefined) pin.effort = r.applied.effort
+    const saved = await persistPin($, root, input.spec_id!, epoch, pin)
+    if (!saved.ok) return formatFailure(`未能固定審查者（${saved.reason}）`, r.output, undefined)
+  }
 
   return formatSuccess(choice, r.applied, r.output)
 }
