@@ -168,7 +168,7 @@ const coldInput = (o: object = {}) => ({
   spec_id: 's1',
   round: 1,
   comments: [{ text: 'c1', disposition: 'rebut', reason: 'r' }],
-  unresolved: [{ text: 'u', codex_argument: 'u1', claude_argument: 'v1' }],
+  unresolved: [{ text: 'u', reviewer_argument: 'u1', claude_argument: 'v1' }],
   ...o,
 })
 
@@ -187,7 +187,7 @@ test('validateColdRead：合法與各種錯誤', () => {
   expect(errs({ comments: [{ text: 'c', disposition: 'nope', reason: 'r' }] })).toContain('disposition')
   expect(errs({ comments: [{ text: '', disposition: 'replan', reason: 'r' }] })).toContain('text')
   expect(errs({ comments: [{ text: 'c', disposition: 'replan' }] })).toContain('reason')
-  expect(errs({ unresolved: [{ text: 'u', codex_argument: 'a' }] })).toContain('claude_argument')
+  expect(errs({ unresolved: [{ text: 'u', reviewer_argument: 'a' }] })).toContain('claude_argument')
   expect(errs({ unresolved: 1 })).toContain('unresolved')
   for (const d of ['edit_brief', 'replan', 'rebut']) expect(validateColdRead(coldInput({ comments: [{ text: 'c', disposition: d, reason: '' }] })).ok).toBe(true)
 })
