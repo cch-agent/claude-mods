@@ -1,13 +1,13 @@
 // run_reviewer 主流程（design.md 第 4 節）。收 `$` 的一律用 function 宣告。
 import { buildInvocation, buildPrompt } from './reviewer-cli'
-import { formatFailure, formatInputError, formatSuccess, judge } from './reviewer-result'
+import { formatFailure, formatInputError, formatSuccess, judge, tail } from './reviewer-result'
 import { execute } from './reviewer-run'
 import { loadSettings } from './reviewer-settings'
 import { allStatuses, readSecrets, statusOf } from './reviewer-status'
 import { pickTier } from './reviewer-tier'
 import { chooseReviewer, consent, persistPin } from './reviewer-select'
-import { KINDS, type Kind, type PinnedReviewer, type RunInput } from './reviewer-types'
-import { SPEC_ID_RE, pinEpoch, readSpec } from './spec-store'
+import { KINDS, isBuiltin, type Kind, type PinnedReviewer, type RunInput } from './reviewer-types'
+import { SPEC_ID_RE, pinEpoch, pinShape, readSpec } from './spec-store'
 
 export const RUN_DESCRIPTION =
   '請外部審查者（依設定為 Codex、Grok、Gemini 或自訂 CLI）審閱內容並回傳意見。需要外部審查者意見時呼叫 run_reviewer。' +
@@ -40,11 +40,14 @@ function parseInput(e: any): { ok: true; input: RunInput } | { ok: false; reason
   const input: RunInput = { kind: e.kind as Kind, purpose: e.purpose, content: e.content }
   if (input.kind === 'cold_read') {
     if (!isStr(e.spec_id) || !SPEC_ID_RE.test(e.spec_id)) return no('cold_read 須帶合法的 spec_id')
-    if (!Number.isInteger(e.item_count) || e.item_count < 0) return no('cold_read 須帶 item_count（0 以上的整數）')
+    if (e.item_count === undefined) return no('cold_read 須帶 item_count（0 以上的整數）')
     input.spec_id = e.spec_id
-    input.item_count = e.item_count
   } else if (e.reviewer !== undefined || e.billing !== undefined) {
     return no('reviewer、billing 只供 cold_read 第 1 輪改選')
+  }
+  if (e.item_count !== undefined) {
+    if (!Number.isInteger(e.item_count) || e.item_count < 0) return no('item_count 須為 0 以上的整數')
+    input.item_count = e.item_count
   }
   if ((e.reviewer === undefined) !== (e.billing === undefined)) return no('改選須同時帶 reviewer 與 billing')
   if (e.billing !== undefined && e.billing !== 'sub' && e.billing !== 'api') return no('billing 須為 sub 或 api')
@@ -54,18 +57,6 @@ function parseInput(e: any): { ok: true; input: RunInput } | { ok: false; reason
     input.billing = e.billing
   }
   return { ok: true, input }
-}
-
-/** 步驟 2：checks.reviewer 的形狀檢查（檔案內容不可信） */
-function pinShape(v: unknown): PinnedReviewer | undefined {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
-  const o = v as Record<string, unknown>
-  if (!isStr(o.reviewer) || o.reviewer === '' || (o.billing !== 'sub' && o.billing !== 'api')) return undefined
-  for (const k of ['model', 'effort']) if (o[k] !== undefined && (!isStr(o[k]) || o[k] === '')) return undefined
-  const pin: PinnedReviewer = { reviewer: o.reviewer, billing: o.billing }
-  if (o.model !== undefined) pin.model = o.model as string
-  if (o.effort !== undefined) pin.effort = o.effort as string
-  return pin
 }
 
 // 同一規格同時只允許一個 cold_read 在跑
@@ -116,8 +107,7 @@ async function runCore($: any, input: RunInput, pinned: PinnedReviewer | undefin
 
   // 步驟 5：靜態檢查（自訂已不存在、該計費沒有 argv）
   const custom = Object.hasOwn(settings.custom, choice.reviewer) ? settings.custom[choice.reviewer] : undefined
-  const builtin = ['codex', 'grok', 'gemini'].includes(choice.reviewer)
-  if (!builtin) {
+  if (!isBuiltin(choice.reviewer)) {
     if (!custom) return fail(`自訂審查者 ${choice.reviewer} 已不存在`)
     if (!custom[choice.billing]?.length) return fail(`自訂審查者 ${choice.reviewer} 不支援 ${choice.billing} 計費`)
   }
@@ -144,18 +134,17 @@ async function runCore($: any, input: RunInput, pinned: PinnedReviewer | undefin
   // 步驟 9：執行並判定
   const secrets = await readSecrets($, settings)
   const prompt = buildPrompt(input.kind, input.content)
-  const r = await execute($, root, f => buildInvocation(choice, custom, prompt, f), signal, secrets)
+  const r = await execute($, root, f => buildInvocation(choice, custom, prompt, f), signal, secrets, out => judge(input.kind, out))
   if (!r.ok) return fail(r.reason, r.tail)
-  const v = judge(input.kind, r.output)
-  if (!v.ok) return fail(v.reason, r.output.slice(-2000))
 
   // 步驟 10：第 1 輪冷讀成功才固定；固定的是實際帶出的 model／effort
   if (input.kind === 'cold_read' && pinned === undefined) {
+    if (signal.aborted) return fail('呼叫已中斷')
     const pin: PinnedReviewer = { reviewer: choice.reviewer, billing: choice.billing }
     if (r.applied.model !== undefined) pin.model = r.applied.model
     if (r.applied.effort !== undefined) pin.effort = r.applied.effort
     const saved = await persistPin($, root, input.spec_id!, epoch, pin)
-    if (!saved.ok) return formatFailure(`未能固定審查者（${saved.reason}）`, r.output, undefined)
+    if (!saved.ok) return fail(`未能固定審查者（${saved.reason}）`, tail(r.output))
   }
 
   return formatSuccess(choice, r.applied, r.output)

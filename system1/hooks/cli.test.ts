@@ -47,7 +47,7 @@ test('純函式：codex sub 完整 argv', () => {
     '-o', '/io/out.txt', '-m', 'm1', '-c', 'model_reasoning_effort=high', '-',
   ])
 })
-test('R13：codex api 不帶 env -u、無 model 無 effort', () => {
+test('純函式：codex api 不帶 env -u、無 model 無 effort', () => {
   const inv = buildInvocation(ch('codex', 'api'), undefined, 'P', F)
   expect(inv.argv[0]).toBe('codex')
   expect(inv.argv).not.toContain('-m')
@@ -64,7 +64,7 @@ test('純函式：grok sub argv 與 prompt 檔', () => {
   expect(inv.promptFile).toBe('P')
   expect(inv.env).toBeUndefined()
 })
-test('R13：grok api 設 GROK_AUTH_PATH 為不存在的檔、不帶 env -u', () => {
+test('純函式：grok api 設 GROK_AUTH_PATH 為不存在的檔、不帶 env -u', () => {
   const inv = buildInvocation(ch('grok', 'api'), undefined, 'P', F)
   expect(inv.argv[0]).toBe('grok')
   expect(inv.env).toEqual({ GROK_AUTH_PATH: '/io/no-auth.json' })
@@ -74,7 +74,7 @@ test('純函式：gemini sub argv，無 effort', () => {
   expect(inv.argv).toEqual(['env', '-u', 'GEMINI_API_KEY', 'agy', '--sandbox', '--model', 'gm', '-p', 'P'])
   expect(inv.applied).toEqual({ model: 'gm' })
 })
-test('R13：gemini api 帶 --settings modelProvider、不帶 env -u', () => {
+test('純函式：gemini api 帶 --settings modelProvider、不帶 env -u', () => {
   const inv = buildInvocation(ch('gemini', 'api'), undefined, 'P', F)
   expect(inv.argv).toEqual(['agy', '--sandbox', '--settings', '{"modelProvider":"gemini"}', '-p', 'P'])
 })

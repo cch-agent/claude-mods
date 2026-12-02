@@ -937,7 +937,7 @@ for (const [r, answer] of [['R38g', '修改'], ['R38h', 'x']] as const) {
   })
 }
 
-test('R38：「確認」保留 checks.reviewer', async ($, on) => {
+test('確認：保留 checks.reviewer', async ($, on) => {
   const w = world(on)
   const a = await mkPinned($, w, 'keep')
   await $.tool.call({ tool: CONFIRM, spec_id: a.id } as any)

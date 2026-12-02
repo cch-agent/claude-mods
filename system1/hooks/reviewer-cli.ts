@@ -31,28 +31,27 @@ const PLACEHOLDER = /\{(model|effort|prompt|prompt_file)\}/g
 
 /**
  * 自訂 CLI 的佔位替換。單次 replace，代入後不再掃描。
- * model／effort 沒有值：含該佔位的元素移除；前一個元素以 `-` 開頭則一併移除；argv[0] 永不移除。
+ * model／effort 沒有值：含該佔位的元素移除；前一個元素以 `-` 開頭且本身不含佔位則一併移除；argv[0] 永不移除。
+ * model、effort 是否「用到」依最終保留的元素計算。
  */
 function expand(
   tpl: string[],
   vals: { model?: string; effort?: string; prompt?: string; prompt_file?: string },
 ): { argv: string[]; model: boolean; effort: boolean } {
+  const phs = tpl.map(el => [...el.matchAll(PLACEHOLDER)].map(x => x[1]))
   const drop = new Array<boolean>(tpl.length).fill(false)
-  let usedModel = false
-  let usedEffort = false
-  tpl.forEach((el, i) => {
-    const m = [...el.matchAll(PLACEHOLDER)].map(x => x[1])
-    if (m.includes('model') && vals.model !== undefined) usedModel = true
-    if (m.includes('effort') && vals.effort !== undefined) usedEffort = true
+  tpl.forEach((_, i) => {
+    const m = phs[i]
     const missing = (m.includes('model') && vals.model === undefined) || (m.includes('effort') && vals.effort === undefined)
     if (missing && i > 0) {
       drop[i] = true
-      if (i - 1 > 0 && tpl[i - 1].startsWith('-')) drop[i - 1] = true
+      if (i - 1 > 0 && tpl[i - 1].startsWith('-') && phs[i - 1].length === 0) drop[i - 1] = true
     }
   })
-  const argv = tpl
-    .filter((_, i) => !drop[i])
-    .map(el => el.replace(PLACEHOLDER, (_m, k: 'model' | 'effort' | 'prompt' | 'prompt_file') => vals[k] ?? ''))
+  const kept = tpl.map((_, i) => i).filter(i => !drop[i])
+  const usedModel = kept.some(i => phs[i].includes('model') && vals.model !== undefined)
+  const usedEffort = kept.some(i => phs[i].includes('effort') && vals.effort !== undefined)
+  const argv = kept.map(i => tpl[i].replace(PLACEHOLDER, (_m, k: 'model' | 'effort' | 'prompt' | 'prompt_file') => vals[k] ?? ''))
   return { argv, model: usedModel, effort: usedEffort }
 }
 

@@ -1,5 +1,5 @@
 // 設定解析與驗證（純）。專案檔只看 reviewer、billing、model；custom、tiers、approved 只認全域檔。
-import { BUILTINS, type Billing, type CustomCli, type Loaded, type Tiers } from './reviewer-types'
+import { BUILTINS, isBuiltin, type Billing, type CustomCli, type Loaded, type Tiers } from './reviewer-types'
 
 export type Layer = { ok: true; raw: Record<string, unknown> } | { ok: false; error: string }
 type Which = '全域檔' | '專案檔'
@@ -42,7 +42,7 @@ function checkCustom(path: string, raw: unknown): Record<string, CustomCli> {
   const out: Record<string, CustomCli> = {}
   for (const [name, c] of Object.entries(raw)) {
     const k = `custom.${name}`
-    if ((BUILTINS as readonly string[]).includes(name)) bad('全域檔', path, k, '名稱不可與內建的 codex、grok、gemini 相同')
+    if (isBuiltin(name)) bad('全域檔', path, k, '名稱不可與內建的 codex、grok、gemini 相同')
     if (!isObj(c)) bad('全域檔', path, k, '須為物件')
     const o = c as Record<string, unknown>
     const prompt = o.prompt
@@ -101,7 +101,7 @@ export function resolveSettings(globalRaw: Record<string, unknown>, projectRaw: 
       if (!Array.isArray(a) || !a.every(x => typeof x === 'string')) bad('全域檔', gp, 'approved_api_projects', '須為字串陣列')
       approved = a as string[]
     }
-    const known = (n: string) => (BUILTINS as readonly string[]).includes(n) || Object.hasOwn(custom, n)
+    const known = (n: string) => isBuiltin(n) || Object.hasOwn(custom, n)
     const layer = (raw: Record<string, unknown>, which: Which, path: string) => {
       const r: { reviewer?: string; billing?: Billing; model?: string } = {}
       if (raw.reviewer !== undefined) {
@@ -154,6 +154,20 @@ export function parseArgs(
   if (pos.length < 2 || pos.length > 3) return { error: '用法：/reviewer <家> <sub|api> [model] [--project]' }
   const [reviewer, billing, model] = pos
   return { show: false, reviewer, billing, ...(model !== undefined ? { model } : {}), project }
+}
+
+/** 容忍其他鍵與其他自訂項不合法：只留各自完整合法的自訂 CLI */
+export function validCustom(path: string, globalRaw: Record<string, unknown>): Record<string, CustomCli> {
+  const out: Record<string, CustomCli> = {}
+  if (!isObj(globalRaw.custom)) return out
+  for (const [name, c] of Object.entries(globalRaw.custom)) {
+    try {
+      Object.assign(out, checkCustom(path, { [name]: c }))
+    } catch (e) {
+      if (!(e instanceof Bad)) throw e
+    }
+  }
+  return out
 }
 
 /** 容忍其他鍵不合法，只取 custom 的名稱 */

@@ -1,7 +1,7 @@
 // 選定、詢問、固定（design.md 第 1、4 節）。收 `$` 的一律用 function 宣告。
 import { addApproved } from './reviewer-config'
 import { paths, updateLayer } from './reviewer-settings'
-import { BUILTINS, type Choice, type PinnedReviewer, type RunInput, type Settings, type Verdict } from './reviewer-types'
+import { isBuiltin, type Choice, type PinnedReviewer, type RunInput, type Settings, type Verdict } from './reviewer-types'
 import { pinEpoch, readSpec, withSpecWrite, writeSpec } from './spec-store'
 
 export type Selected = { ok: true; choice: Choice } | { ok: false; reason: string; kind: 'input' | 'refused' }
@@ -17,7 +17,7 @@ export function chooseReviewer(input: RunInput, pinned: PinnedReviewer | undefin
     return { ok: true, choice }
   }
   if (input.reviewer !== undefined && input.billing !== undefined) {
-    const known = (BUILTINS as readonly string[]).includes(input.reviewer) || Object.hasOwn(s.custom, input.reviewer)
+    const known = isBuiltin(input.reviewer) || Object.hasOwn(s.custom, input.reviewer)
     if (!known) return no(`不認得的審查者 ${input.reviewer}`)
     return { ok: true, choice: { reviewer: input.reviewer, billing: input.billing, source: 'reselect' } }
   }

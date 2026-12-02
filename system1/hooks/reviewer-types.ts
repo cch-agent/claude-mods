@@ -4,6 +4,7 @@ export type Billing = 'sub' | 'api'
 export type Kind = 'cold_read' | 'discussion' | 'code_review'
 export type Builtin = 'codex' | 'grok' | 'gemini'
 export const BUILTINS: readonly Builtin[] = ['codex', 'grok', 'gemini']
+export const isBuiltin = (n: string): n is Builtin => (BUILTINS as readonly string[]).includes(n)
 export const KINDS: readonly Kind[] = ['cold_read', 'discussion', 'code_review']
 
 export interface TierValue { model?: string; effort?: string }

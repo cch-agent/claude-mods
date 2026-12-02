@@ -12,10 +12,21 @@ export async function paths($: any, root: string): Promise<Paths> {
   return { global, project: project === global ? undefined : project }
 }
 
-/** undefined＝檔案不存在；存在但讀不到會 throw */
-async function readText($: any, path: string): Promise<string | undefined> {
-  const st = await $.fs.stat(path).catch(() => undefined)
-  if (!st) return undefined
+/** errno 為 ENOENT／ENOTDIR（看 code，退而看訊息）才算路徑不存在 */
+export function isMissing(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code
+  if (code === 'ENOENT' || code === 'ENOTDIR') return true
+  return typeof code !== 'string' && /\b(ENOENT|ENOTDIR)\b/.test(e instanceof Error ? e.message : String(e))
+}
+
+/** undefined＝檔案不存在（ENOENT／ENOTDIR）；其他讀不到的情況（如 EACCES）會 throw */
+export async function readText($: any, path: string): Promise<string | undefined> {
+  try {
+    await $.fs.stat(path)
+  } catch (e) {
+    if (isMissing(e)) return undefined
+    throw e
+  }
   return String(await $.fs.read(path))
 }
 

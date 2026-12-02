@@ -2,7 +2,7 @@
 import { maskSecrets, tail } from './reviewer-result'
 import { TIMEOUT_MS } from './reviewer-types'
 import type { Invocation, RunFiles } from './reviewer-cli'
-import type { TierValue } from './reviewer-types'
+import type { TierValue, Verdict } from './reviewer-types'
 
 export type Exec = { ok: true; output: string; code: 0 } | { ok: false; reason: string; tail: string }
 
@@ -15,9 +15,11 @@ async function mktemp($: any): Promise<string> {
   return p
 }
 
+/** 取不到 realPath 就 throw：無法確認位置時不執行 */
 async function realOf($: any, p: string): Promise<string> {
   const st = await $.fs.stat(p, { resolve: true }).catch(() => undefined)
-  return String(st?.realPath ?? p)
+  if (!st?.realPath) throw new Error(`無法確認 ${p} 的實際位置`)
+  return String(st.realPath)
 }
 
 function under(dir: string, root: string): boolean {
@@ -38,6 +40,7 @@ async function cleanup($: any, dirs: string[]): Promise<void> {
 /**
  * secrets 為要遮蔽的值（T5 以 readSecrets 取得）；輸出、失敗原因、末段一律先遮蔽。
  * 回傳的 applied 為實際帶出的 model／effort。
+ * judgeOut 在退出碼 0 時以未遮蔽的輸出判定；未遮蔽文字不離開本函式，失敗末段用 stdout、stderr、out 合併。
  */
 export async function execute(
   $: any,
@@ -45,6 +48,7 @@ export async function execute(
   build: (f: RunFiles) => Invocation,
   signal: AbortSignal,
   secrets: string[] = [],
+  judgeOut?: (raw: string) => Verdict,
 ): Promise<Exec & { applied: TierValue }> {
   const mask = (t: string) => maskSecrets(t, secrets)
   const fail = (reason: string, text: string, applied: TierValue): Exec & { applied: TierValue } => ({
@@ -70,9 +74,13 @@ export async function execute(
     } catch (e) {
       return fail(e instanceof Error ? e.message : '無法建立暫存目錄', '', {})
     }
-    const rootReal = await realOf($, root)
-    for (const d of [work, io]) {
-      if (under(await realOf($, d), rootReal)) return fail('暫存目錄位於專案目錄之下，已中止', '', {})
+    try {
+      const rootReal = await realOf($, root)
+      for (const d of [work, io]) {
+        if (under(await realOf($, d), rootReal)) return fail('暫存目錄位於專案目錄之下，已中止', '', {})
+      }
+    } catch (e) {
+      return fail(`${e instanceof Error ? e.message : String(e)}，已中止`, '', {})
     }
 
     const files: RunFiles = { prompt: `${io}/prompt.md`, out: `${io}/out.txt`, missingAuth: `${io}/no-auth.json` }
@@ -83,7 +91,13 @@ export async function execute(
       return fail(e instanceof Error ? e.message : '無法組出指令', '', {})
     }
     applied = inv.applied
-    if (inv.promptFile !== undefined) await $.fs.write(files.prompt, inv.promptFile)
+    if (inv.promptFile !== undefined) {
+      try {
+        await $.fs.write(files.prompt, inv.promptFile)
+      } catch (e) {
+        return fail(`無法寫入 prompt 檔：${e instanceof Error ? e.message : String(e)}`, '', applied)
+      }
+    }
 
     const readOut = async () => (inv.outputFrom === 'file' ? String(await Promise.resolve($.fs.read(files.out)).catch(() => '')) : '')
 
@@ -125,6 +139,8 @@ export async function execute(
           return fail(sig ? `被信號 ${sig} 結束` : `退出碼 ${code}`, await combined(), applied)
         }
         const out = inv.outputFrom === 'file' ? await readOut() : stdout
+        const v = judgeOut?.(out)
+        if (v && !v.ok) return fail(v.reason, await combined(), applied)
         return { ok: true, output: mask(out), code: 0, applied }
       }
       if (r.value.stream === 'stderr') stderr = (stderr + r.value.text).slice(-STDERR_KEEP)

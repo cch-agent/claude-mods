@@ -1,5 +1,7 @@
 // 第 2 階段：grilling 收尾拆題 → 規格檔。本檔全為純函式，不依賴 `$`，方便單元測試。
 
+import type { PinnedReviewer } from './reviewer-types'
+
 export type VerifyBy = 'test' | 'diff' | 'agent'
 export interface Requirement { id: string; text: string; verify_by: VerifyBy }
 export interface OpenQuestion { req_id: string; question: string; options: string[]; recommended: number; why: string }
@@ -8,8 +10,7 @@ export interface ColdReadComment { text: string; disposition: Disposition; reaso
 export interface ColdReadUnresolved { text: string; reviewer_argument: string; claude_argument: string }
 export interface ColdReadInput { spec_id: string; round: number; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
 export interface ColdReadEntry { round: number; spec_round: number; spec_revision: number; at: string; reviewer?: string; billing?: 'sub' | 'api'; model?: string; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
-export interface ReviewerPin { reviewer: string; billing: 'sub' | 'api'; model?: string; effort?: string }
-export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; cold_read?: ColdReadEntry[]; reviewer?: ReviewerPin }
+export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; cold_read?: ColdReadEntry[]; reviewer?: PinnedReviewer }
 export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
 export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions?: OpenQuestion[] }
 

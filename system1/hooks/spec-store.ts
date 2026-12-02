@@ -1,5 +1,6 @@
 // 規格檔讀寫（自 register.ts 抽出）。跨檔收 `$` 的一律用 function 宣告（mod 引擎限制，見 design.md 第 0 節）。
 import type { Spec } from './plan'
+import type { PinnedReviewer } from './reviewer-types'
 
 export const SPEC_ID_RE = /^[A-Za-z0-9-]+$/
 
@@ -84,4 +85,17 @@ export function bumpPinEpoch(id: string): void {
 }
 export function pinEpoch(id: string): number {
   return epochs.get(id) ?? 0
+}
+
+/** checks.reviewer 的形狀檢查（檔案內容不可信）；不合回 undefined */
+export function pinShape(v: unknown): PinnedReviewer | undefined {
+  const isStr = (x: unknown): x is string => typeof x === 'string'
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  if (!isStr(o.reviewer) || o.reviewer === '' || (o.billing !== 'sub' && o.billing !== 'api')) return undefined
+  for (const k of ['model', 'effort']) if (o[k] !== undefined && (!isStr(o[k]) || o[k] === '')) return undefined
+  const pin: PinnedReviewer = { reviewer: o.reviewer, billing: o.billing }
+  if (o.model !== undefined) pin.model = o.model as string
+  if (o.effort !== undefined) pin.effort = o.effort as string
+  return pin
 }

@@ -1,5 +1,5 @@
 // /reviewer 指令。
-import { applyChoice, customNames, parseArgs, resolveSettings } from './reviewer-config'
+import { applyChoice, customNames, parseArgs, resolveSettings, validCustom } from './reviewer-config'
 import { paths, readLayers, updateLayer } from './reviewer-settings'
 import { allStatuses, formatTable } from './reviewer-status'
 import { BUILTINS, type Billing, type Settings } from './reviewer-types'
@@ -10,25 +10,24 @@ function describe(s: Settings): string {
 
 export async function reviewerCommand($: any, args: string, root: string): Promise<string> {
   const a = parseArgs(args)
-  if ('error' in a) return `${a.error}\n可用的家：${[...BUILTINS].join('、')}；計費：sub、api`
   let p
   try {
     p = await paths($, root)
   } catch (e) {
+    if ('error' in a) return `${a.error}\n可用的家：${[...BUILTINS].join('、')}；計費：sub、api`
     return `無法決定設定檔位置：${e instanceof Error ? e.message : String(e)}`
   }
   const layers = await readLayers($, p)
+  if ('error' in a) {
+    const names = [...BUILTINS, ...(layers.global.ok ? customNames(layers.global.raw) : [])]
+    return `${a.error}\n可用的家：${names.join('、')}；計費：sub、api`
+  }
 
   if (a.show) {
     const loaded =
       layers.global.ok && layers.project.ok ? resolveSettings(layers.global.raw, layers.project.raw, p) : undefined
     // 設定不合法時只顯示錯誤與可用狀態，不顯示「生效設定」
-    const custom = layers.global.ok
-      ? (() => {
-          const g = resolveSettings(layers.global.raw, {}, { global: p.global, project: undefined })
-          return g.ok ? g.settings.custom : {}
-        })()
-      : {}
+    const custom = layers.global.ok ? validCustom(p.global, layers.global.raw) : {}
     const table = formatTable(await allStatuses($, { custom }))
     const head = !layers.global.ok
       ? layers.global.error

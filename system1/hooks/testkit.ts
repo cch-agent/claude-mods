@@ -42,6 +42,14 @@ export type KitOpts = {
   tmpBase?: string
   /** git rev-parse --show-toplevel 的輸出（預設 ROOT）；測 git root 等於 HOME 時用 */
   gitRoot?: string
+  /** fs.stat 失敗：回傳 errno 代碼（如 'EACCES'）就讓呼叫 reject，訊息為「代碼: 路徑」；nth 為該路徑第幾次 stat（從 1 起） */
+  statFail?: (path: string, nth: number) => string | undefined
+  /** true：fs.stat 帶 resolve 時不回 realPath */
+  noRealPath?: boolean
+  /** fs.write 失敗：回傳 errno 代碼就讓呼叫 reject，訊息為「代碼: 路徑」 */
+  writeFail?: (path: string) => string | undefined
+  /** 每次 fs.read 前呼叫（用來在特定時機改檔或中斷） */
+  onRead?: (path: string) => void
   /** http.fetch 的回覆；未給則任何 fetch 都算錯誤（並計數） */
   fetch?: (e: any) => { status: number; text: string } | Promise<{ status: number; text: string }>
 }
@@ -63,6 +71,8 @@ export type Kit = {
 }
 
 const ok = (v: unknown) => ({ value: v }) as never
+/** hook 丟錯會被引擎略過；要讓呼叫端收到 errno 只能用 { deny }，訊息帶代碼 */
+const errno = (code: string, path: string) => ({ deny: `${code}: ${path}` }) as never
 
 /** 在 `on` 之下搭世界。mktemp -d 依序回 /tmp/s1-1、/tmp/s1-2；rm -rf -- 的目標會從 files 刪除並記錄。 */
 export function kit(on: any, o: KitOpts = {}): Kit {
@@ -81,6 +91,7 @@ export function kit(on: any, o: KitOpts = {}): Kit {
     registered: { tools: [], commands: [], agents: [] },
   }
   if (o.env) mock.env(on, o.env)
+  const statCount = new Map<string, number>()
   const isDir = (p: string) => p === ROOT || p === HOME || k.mktemps.includes(p) || [...k.files.keys()].some(f => f.startsWith(p + '/'))
 
   on('process.run', async (_: unknown, e: any) => {
@@ -149,11 +160,14 @@ export function kit(on: any, o: KitOpts = {}): Kit {
 
   on('session.cwd', () => ok(ROOT))
   on('fs.read', (_: unknown, e: any) => {
+    o.onRead?.(e.path)
     const t = k.files.get(e.path)
     if (t === undefined) throw new Error('ENOENT')
     return ok(t)
   })
   on('fs.write', (_: unknown, e: any) => {
+    const wf = o.writeFail?.(e.path)
+    if (wf) return errno(wf, e.path)
     k.files.set(e.path, e.text)
     k.writes.push(e.path)
     k.wrote.push({ path: e.path, text: e.text })
@@ -165,9 +179,14 @@ export function kit(on: any, o: KitOpts = {}): Kit {
   })
   on('fs.stat', (_: unknown, e: any) => {
     const p: string = e.path
-    if (k.files.has(p)) return ok({ kind: 'file', size: 1, mtimeMs: 0, isLink: false, realPath: p })
-    if (isDir(p)) return ok({ kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: p })
-    throw new Error('ENOENT')
+    const n = (statCount.get(p) ?? 0) + 1
+    statCount.set(p, n)
+    const sf = o.statFail?.(p, n)
+    if (sf) return errno(sf, p)
+    const real = o.noRealPath ? {} : { realPath: p }
+    if (k.files.has(p)) return ok({ kind: 'file', size: 1, mtimeMs: 0, isLink: false, ...real })
+    if (isDir(p)) return ok({ kind: 'dir', size: 0, mtimeMs: 0, isLink: false, ...real })
+    return errno('ENOENT', p)
   })
   on('tool.call', { tool: 'AskUserQuestion' }, async (_: unknown, e: any) => {
     k.asked.push(e.questions[0].question)
@@ -239,6 +258,11 @@ export type World = {
   gate?: Promise<void>
   gitRoot?: string
   tmpBase?: string
+  statFail?: KitOpts['statFail']
+  noRealPath?: boolean
+  writeFail?: KitOpts['writeFail']
+  /** 參數 k 為 setup 回傳的 Kit，可在讀檔時改寫 k.files */
+  onRead?: (path: string, k: Kit) => void
   reply?: Reply | ((snap: SpawnSnapshot) => Reply)
   fetch?: KitOpts['fetch']
   answer?: KitOpts['answer']
@@ -264,6 +288,10 @@ export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
     answer: w.answer,
     tmpBase: w.tmpBase,
     gitRoot: w.gitRoot,
+    statFail: w.statFail,
+    noRealPath: w.noRealPath,
+    writeFail: w.writeFail,
+    onRead: w.onRead ? p => w.onRead!(p, k) : undefined,
     fetch: w.fetch,
     run: argv => {
       const a = argv.join(' ')

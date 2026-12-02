@@ -1,10 +1,10 @@
 // 可用狀態（副作用；唯一一份）。收 `$` 的一律用 function 宣告。
 import { envPrefix } from './reviewer-cli'
-import { BUILTINS, CLI, type Builtin, type Settings, type Status, type StatusTable, type Verdict } from './reviewer-types'
+import { isMissing } from './reviewer-settings'
+import { BUILTINS, CLI, isBuiltin, type Builtin, type Settings, type Status, type StatusTable, type Verdict } from './reviewer-types'
 
 const ok: Verdict = { ok: true }
 const no = (reason: string): Verdict => ({ ok: false, reason })
-const isBuiltin = (n: string): n is Builtin => (BUILTINS as readonly string[]).includes(n)
 
 /** 已知名稱走字面 env.get（引擎只收字面），其餘走 printenv */
 export async function readKey($: any, name: string): Promise<string | undefined> {
@@ -38,15 +38,21 @@ async function keyVerdict($: any, envName: string): Promise<Verdict> {
   return (await readKey($, envName)) ? ok : no(`缺 ${envName}`)
 }
 
-/** agy settings.json：不存在→略過；解析失敗→sub 不可用（避免誤計費） */
+/** agy settings.json：不存在→略過；讀不到或解析失敗→sub 不可用（避免誤計費） */
 async function agySettings($: any): Promise<Verdict> {
   const home = await $.env.get('HOME')
   if (!home) return ok
   const path = `${home}/.gemini/antigravity-cli/settings.json`
-  const st = await $.fs.stat(path).catch(() => undefined)
-  if (!st) return ok
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+  let text: string
   try {
-    const j = JSON.parse(String(await $.fs.read(path)))
+    await $.fs.stat(path)
+    text = String(await $.fs.read(path))
+  } catch (e) {
+    return isMissing(e) ? ok : no(`agy settings.json 讀不到（${why(e)}）`)
+  }
+  try {
+    const j = JSON.parse(text)
     if (j && typeof j === 'object' && j.modelProvider === 'gemini') return no('agy modelProvider 為 gemini')
     return ok
   } catch {
@@ -96,7 +102,7 @@ export async function allStatuses($: any, s: Pick<Settings, 'custom'>): Promise<
 
 /** 遮蔽用：所有內建變數與自訂 api_key_env 的非空值 */
 export async function readSecrets($: any, s: Pick<Settings, 'custom'>): Promise<string[]> {
-  const names = new Set<string>(['CODEX_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'GROK_CODE_XAI_API_KEY', 'GEMINI_API_KEY'])
+  const names = new Set<string>(BUILTINS.flatMap(b => [CLI[b].keyEnv, ...CLI[b].unset]))
   for (const c of Object.values(s.custom)) if (c.api_key_env) names.add(c.api_key_env)
   const vals = await Promise.all([...names].map(n => readKey($, n)))
   return [...new Set(vals.filter((v): v is string => !!v))]
