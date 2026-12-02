@@ -1,0 +1,3732 @@
+{
+  "schema": 1,
+  "id": "20261202-0824-switchable-reviewer",
+  "status": "confirmed",
+  "created_at": "2026-12-02T08:24:28.062Z",
+  "intent": "以 /reviewer 指令替換 review 與討論所用的審查者（codex、grok、gemini、自訂 CLI），自動對應到新的 CLI，可設定使用訂閱額度還是 API。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "新增或修改的程式檔（.ts）全部位於 `system1/` 之下",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R2",
+      "text": "`.claude-plugin/marketplace.json` 的 plugins 沒有新增項目",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R3",
+      "text": "測試：觸發 session.start → `$.tool.register` 收到一次 name 為 `run_reviewer` 的呼叫",
+      "verify_by": "test"
+    },
+    {
+      "id": "R4",
+      "text": "測試：觸發 session.start → `$.command.register` 收到一次 name 為 `reviewer` 的呼叫",
+      "verify_by": "test"
+    },
+    {
+      "id": "R5",
+      "text": "run_reviewer 的 kind enum 為 `cold_read`、`discussion`、`code_review`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R5b",
+      "text": "run_reviewer 的工具 description 寫明架構討論用 `discussion`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R5c",
+      "text": "run_reviewer 的工具 description 寫明臨時 code review 用 `code_review`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R5d",
+      "text": "run_reviewer 的工具 description 寫明需要外部審查者意見時呼叫 run_reviewer",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R6",
+      "text": "run_reviewer 的 inputSchema 的 required 為 kind、purpose、content",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R6b",
+      "text": "run_reviewer 的 inputSchema 含選填欄位 spec_id（字串）、item_count（整數）",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R7",
+      "text": "測試：run_reviewer kind 為 cold_read 而未帶 spec_id → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R7b",
+      "text": "測試：run_reviewer kind 為 cold_read 而未帶 item_count → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R7c",
+      "text": "測試：run_reviewer kind 為 cold_read、spec_id 為不存在的 'nope' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R7d",
+      "text": "測試：run_reviewer kind 為 cold_read 而未帶 spec_id → 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R7e",
+      "text": "測試：run_reviewer kind 為 cold_read 而未帶 item_count → 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R7f",
+      "text": "測試：run_reviewer kind 為 cold_read、spec_id 為不存在的 'nope' → 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8",
+      "text": "測試：全域檔與專案檔都不存在時呼叫 run_reviewer → 執行的 CLI 為 codex 訂閱模式",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8b",
+      "text": "測試：全域檔只有 custom 鍵、無專案檔 → 執行的 CLI 為 codex 訂閱模式",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8c",
+      "text": "測試：全域檔只有 tiers 鍵、無專案檔 → 執行的 CLI 為 codex 訂閱模式",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8d",
+      "text": "測試：全域檔只有 {reviewer:'grok'}、無專案檔 → argv 以 env -u XAI_API_KEY 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8e",
+      "text": "測試：全域檔只有 {billing:'api'}、無專案檔、CODEX_API_KEY 有值 → 執行 codex exec",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8f",
+      "text": "測試：全域檔只有 {billing:'api'}、無專案檔、CODEX_API_KEY 有值 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8g",
+      "text": "測試：全域檔不存在、專案檔只有 {model:'m1'} → 執行的 CLI 為 codex 訂閱模式",
+      "verify_by": "test"
+    },
+    {
+      "id": "R8h",
+      "text": "測試：全域檔只有 custom 鍵、無專案檔，不帶參數的 `/reviewer` → 生效設定為 codex、sub",
+      "verify_by": "test"
+    },
+    {
+      "id": "R9",
+      "text": "測試：`~/.claude/reviewer.json` 為 {reviewer:'grok',billing:'sub'}、無專案檔 → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R10",
+      "text": "測試：全域檔為 codex，`<git root>/.claude/reviewer.json` 為 grok → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11",
+      "text": "測試：全域檔為 codex＋sub＋model 'm1'，專案檔只有 {reviewer:'grok'} → grok 的 argv 不含 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11b",
+      "text": "測試：全域檔 codex＋sub，專案檔只有 {reviewer:'grok'} → argv 以 env -u XAI_API_KEY 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11c",
+      "text": "測試：全域檔為 codex＋sub＋model 'm1'，專案檔只有 {model:'m2'} → codex 的 argv 含 'm2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11d",
+      "text": "測試：全域檔 codex＋sub＋'m1'，專案檔只有 {billing:'api'}、專案已核准 → codex 的 argv 含 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11e",
+      "text": "測試：全域檔 codex＋sub＋'m1'，專案檔只有 {reviewer:'codex'} → codex 的 argv 不含 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11f",
+      "text": "測試：全域檔 codex＋sub，專案檔只有 {billing:'api'}、專案已核准 → codex 的 argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11g",
+      "text": "測試：全域檔 grok＋sub，專案檔只有 {billing:'api'}、專案已核准 → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11h",
+      "text": "測試：全域檔 gemini＋sub，專案檔只有 {billing:'api'}、專案已核准 → argv 含 '--settings'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11i",
+      "text": "測試：全域檔 grok＋sub，專案檔只有 {billing:'api'}、專案已核准 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11j",
+      "text": "測試：全域檔 gemini＋sub，專案檔只有 {billing:'api'}、專案已核准 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R11k",
+      "text": "測試：全域檔 codex＋api，專案檔只有 {billing:'sub'} → argv 以 env -u CODEX_API_KEY 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12",
+      "text": "測試：專案檔含 custom.x、reviewer 為 'x'，全域檔無 custom → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12b",
+      "text": "測試：專案檔的 tiers.codex.deep.model 為 'evil'、檔位選深 → codex 的 argv 不含 'evil'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12c",
+      "text": "測試：專案檔 billing 為 api、approved_api_projects 列入自己，全域檔未列 → 仍詢問使用者",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12d",
+      "text": "測試：專案檔含 custom.x、reviewer 為 'x'，全域檔無 custom → 回報錯誤，指出 reviewer 鍵不合法",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12e",
+      "text": "測試：全域檔有 custom.mycli、專案檔 reviewer 為 'mycli'、sub → 執行 custom.mycli.sub 的 argv",
+      "verify_by": "test"
+    },
+    {
+      "id": "R12f",
+      "text": "測試：全域檔、專案檔都有 custom.mycli 但 argv 不同、reviewer 為 mycli → 執行全域檔的 argv",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13",
+      "text": "測試：專案檔 billing 為 api、使用者答同意 → 全域檔 approved_api_projects 含專案根目錄",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13b",
+      "text": "測試：專案檔 billing 為 api、使用者拒絕 → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13c",
+      "text": "測試：專案檔 billing 為 api、專案根目錄已在全域檔 approved_api_projects → 詢問 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13d",
+      "text": "測試：專案檔 billing 為 api、`$.ui.ask` reject（非互動）→ 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13e",
+      "text": "測試：全域檔 codex＋api、專案檔只有 {reviewer:'grok'}、專案未核准 → 詢問 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13f",
+      "text": "測試：全域檔 codex＋api、專案檔只有 {model:'m2'}、專案未核准 → 詢問 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13g",
+      "text": "測試：全域檔 codex＋api、專案檔只有 {billing:'sub'}、專案未核准 → 詢問 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13h",
+      "text": "測試：全域檔 codex＋api、無專案檔、專案未核准 → 詢問 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13i",
+      "text": "測試：全域檔 codex＋api、專案檔只有 tiers 鍵、專案未核准 → 詢問 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13j",
+      "text": "測試：專案檔 billing 為 api、使用者拒絕 → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13k",
+      "text": "測試：專案檔 billing 為 api、`$.ui.ask` reject → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13l",
+      "text": "測試：專案檔 grok＋api 未核准、有 XAI_API_KEY、使用者答同意 → 執行 grok，env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13m",
+      "text": "測試：專案檔 billing 為 api、使用者拒絕 → 全域檔 approved_api_projects 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13n",
+      "text": "測試：專案檔 billing 為 api、`$.ui.ask` reject → 全域檔 approved_api_projects 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13o",
+      "text": "測試：全域檔含 custom、tiers，專案檔 api、使用者答同意 → 全域檔 custom、tiers 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R13p",
+      "text": "測試：專案檔 billing 為 api、使用者答同意，第 2 次呼叫 run_reviewer → 第 2 次詢問 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14",
+      "text": "測試：全域檔內容為 '{' 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14b",
+      "text": "測試：專案檔內容為 '{' 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14c",
+      "text": "測試：全域檔 billing 為 'free' 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14d",
+      "text": "測試：全域檔 reviewer 為不認得的 'foo' 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14e",
+      "text": "測試：全域檔內容為 '{' 時呼叫 run_reviewer → 回傳文字含 `reviewer.json`",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14f",
+      "text": "測試：全域檔 billing 為 'free' 時呼叫 run_reviewer → 回報錯誤，文字指出 billing 鍵不合法",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14g",
+      "text": "測試：全域檔 reviewer 為 'foo' 時呼叫 run_reviewer → 回報錯誤，文字指出 reviewer 鍵不合法",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14h",
+      "text": "測試：專案檔 billing 為 'free' 時呼叫 run_reviewer → 回報錯誤，文字指出 billing 鍵不合法",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14i",
+      "text": "測試：專案檔 reviewer 為 'foo' 時呼叫 run_reviewer → 回報錯誤，文字指出 reviewer 鍵不合法",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14j",
+      "text": "測試：專案檔 billing 為 'free' 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14k",
+      "text": "測試：專案檔 reviewer 為 'foo' 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14l",
+      "text": "測試：專案檔內容為 '{' 時呼叫 run_reviewer → 回報錯誤，文字含專案檔的完整路徑",
+      "verify_by": "test"
+    },
+    {
+      "id": "R14m",
+      "text": "測試：全域檔內容為 '{' 時呼叫 run_reviewer → 回報錯誤，文字指出是全域檔",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15",
+      "text": "測試：`/reviewer grok sub` → 全域檔的 reviewer 為 'grok'、billing 為 'sub'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15b",
+      "text": "測試：`/reviewer grok sub m1` → 全域檔的 model 為 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15c",
+      "text": "測試：全域檔 model 為 'm1'，執行 `/reviewer grok sub` → 全域檔沒有 model 鍵",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15d",
+      "text": "測試：全域檔含 custom、tiers，執行 `/reviewer grok sub` → custom、tiers 兩鍵的值不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15e",
+      "text": "測試：全域檔 approved_api_projects 為 ['/p']，執行 `/reviewer grok sub` → 值仍為 ['/p']",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15f",
+      "text": "測試：全域檔有 custom.mycli，執行 `/reviewer mycli sub` → 全域檔的 reviewer 為 'mycli'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15g",
+      "text": "測試：全域檔有 custom.mycli，執行 `/reviewer mycli sub --project` → 專案檔 reviewer 為 'mycli'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15h",
+      "text": "測試：`/reviewer grok api` → 全域檔的 reviewer 為 'grok'、billing 為 'api'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15i",
+      "text": "測試：`/reviewer codex api` → 全域檔的 reviewer 為 'codex'、billing 為 'api'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15j",
+      "text": "測試：`/reviewer gemini api m1` → 全域檔為 reviewer 'gemini'、billing 'api'、model 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15k",
+      "text": "測試：全域檔 custom.mycli 有 api，執行 `/reviewer mycli api` → 全域檔 billing 為 'api'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15l",
+      "text": "測試：全域檔 billing 為 'api'，執行 `/reviewer grok sub` → 全域檔 billing 為 'sub'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R15m",
+      "text": "測試：執行 `/reviewer grok api`，有 XAI_API_KEY，再呼叫 run_reviewer → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16",
+      "text": "測試：`/reviewer grok sub --project` → 只寫入 `<git root>/.claude/reviewer.json` 一個檔",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16b",
+      "text": "測試：`/reviewer grok sub --project` → 專案檔的 reviewer 為 'grok'、billing 為 'sub'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16c",
+      "text": "測試：`/reviewer grok sub m1 --project` → 專案檔的 model 為 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16d",
+      "text": "測試：專案檔 model 為 'm1'，執行 `/reviewer grok sub --project` → 專案檔沒有 model 鍵",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16e",
+      "text": "測試：專案檔含 tiers 鍵，執行 `/reviewer grok sub --project` → 專案檔 tiers 的值不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16f",
+      "text": "測試：`/reviewer grok api --project` → 專案檔的 reviewer 為 'grok'、billing 為 'api'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R16g",
+      "text": "測試：`/reviewer grok sub` → 只寫入 `~/.claude/reviewer.json` 一個檔",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17",
+      "text": "測試：`/reviewer foo sub` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17b",
+      "text": "測試：`/reviewer foo sub` → 回覆含 codex、grok、gemini",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17c",
+      "text": "測試：`/reviewer grok free` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17d",
+      "text": "測試：`/reviewer grok free` → 回覆含 `sub`、`api`",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17e",
+      "text": "測試：全域檔內容為 '{' 時執行 `/reviewer grok sub` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17f",
+      "text": "測試：全域檔內容為 '{' 時執行 `/reviewer grok sub` → 回覆含 `reviewer.json`",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17g",
+      "text": "測試：全域檔內容為 '{' 時執行 `/reviewer grok sub --project` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17h",
+      "text": "測試：全域檔有 custom.mycli，執行 `/reviewer foo sub` → 回覆含 'mycli'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17i",
+      "text": "測試：custom.x 只在專案檔、全域檔無 custom，執行 `/reviewer x sub` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17j",
+      "text": "測試：全域檔內容為 '{' 時執行 `/reviewer grok sub --project` → 回覆含 `reviewer.json`",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17k",
+      "text": "測試：custom.x 只在專案檔、全域檔無 custom，執行 `/reviewer x sub` → 回覆含 codex、grok、gemini",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17l",
+      "text": "測試：`/reviewer foo sub --project` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17m",
+      "text": "測試：`/reviewer grok free --project` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17n",
+      "text": "測試：`/reviewer foo sub --project` → 回覆含 codex、grok、gemini",
+      "verify_by": "test"
+    },
+    {
+      "id": "R17o",
+      "text": "測試：`/reviewer grok free --project` → 回覆含 `sub`、`api`",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18",
+      "text": "測試：全域檔為 grok＋sub＋'m1'，執行不帶參數的 `/reviewer` → 回覆含 grok、sub、m1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18b",
+      "text": "測試：全域檔有 custom.mycli，執行 `/reviewer` → 列出 codex、grok、gemini、mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18c",
+      "text": "測試：不帶參數的 `/reviewer` → 檔案寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18d",
+      "text": "測試：全域檔 codex＋sub＋'m1'、專案檔只有 {billing:'api'}，`/reviewer` → 生效設定為 codex、api、m1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18e",
+      "text": "測試：全域檔 codex＋sub＋'m1'、專案檔只有 {reviewer:'grok'}，`/reviewer` → 生效 grok、sub、無 model",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18f",
+      "text": "測試：grok 已登入、無 XAI_API_KEY，執行 `/reviewer` → 列 grok 的 sub 可用、api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18g",
+      "text": "測試：codex 未登入、CODEX_API_KEY 有值，執行 `/reviewer` → 列 codex 的 sub 不可用、api 可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18h",
+      "text": "測試：`agy models` 退出碼 1、GEMINI_API_KEY 有值，`/reviewer` → gemini 的 sub 不可用、api 可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18i",
+      "text": "測試：custom.mycli 只有 sub、argv[0] 存在，`/reviewer` → mycli 的 sub 可用、api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18j",
+      "text": "測試：custom.mycli 有 sub、api，argv[0] 存在，MY_KEY 未設，`/reviewer` → mycli 的 api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18k",
+      "text": "測試：custom.mycli 有 sub、api，argv[0] 存在，MY_KEY 有值，`/reviewer` → mycli 的 api 可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18l",
+      "text": "測試：codex 已登入、無 CODEX_API_KEY，執行 `/reviewer` → 列 codex 的 sub 可用、api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18m",
+      "text": "測試：grok 未登入、XAI_API_KEY 有值，執行 `/reviewer` → 列 grok 的 sub 不可用、api 可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18n",
+      "text": "測試：`agy models` 退出碼 0、無 GEMINI_API_KEY，`/reviewer` → gemini 的 sub 可用、api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18o",
+      "text": "測試：codex 未安裝、CODEX_API_KEY 有值，執行 `/reviewer` → 列 codex 的 sub、api 都不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R18p",
+      "text": "測試：全域檔內容為 '{' 時執行不帶參數的 `/reviewer` → 回覆含 `reviewer.json`",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19",
+      "text": "測試：全域檔 custom.mycli 有 sub、reviewer 為 mycli → 執行 custom.mycli.sub 的 argv",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19b",
+      "text": "測試：custom.mycli 只有 sub、billing 為 api → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19c",
+      "text": "測試：custom 的 prompt 為 'stdin'、kind 為 discussion、content 為 'C' → stdin 為 'C'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19d",
+      "text": "測試：custom 的 prompt 為 'arg'、discussion、content 'C' → argv 的 '{prompt}' 換成 'C'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19e",
+      "text": "測試：custom 的 prompt 為 'file'、discussion、content 'C' → '{prompt_file}' 檔內容為 'C'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19f",
+      "text": "測試：custom argv ['x','--model','{model}']、model 'm1' → env 前置後為 x --model m1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19g",
+      "text": "測試：custom argv ['x','--model','{model}','y']、無 model → env 前置後為 x y",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19h",
+      "text": "測試：custom argv ['x','run','{model}']、無 model → env 前置後為 x run",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19i",
+      "text": "測試：custom argv ['x','--effort','{effort}','y']、無 effort → env 前置後為 x y",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19j",
+      "text": "測試：全域檔 custom 含名稱 codex 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19k",
+      "text": "執行審查者的程式以 argv 陣列呼叫 `$.process.spawn`，不經 `sh`、`bash`、`zsh`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R19l",
+      "text": "測試：全域檔 custom 含名稱 grok 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19m",
+      "text": "測試：全域檔 custom 含名稱 gemini 時呼叫 run_reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19n",
+      "text": "測試：全域檔 custom 含名稱 codex 時呼叫 run_reviewer → 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19o",
+      "text": "測試：全域檔 custom 含名稱 grok 時呼叫 run_reviewer → 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19p",
+      "text": "測試：全域檔 custom 含名稱 gemini 時呼叫 run_reviewer → 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19q",
+      "text": "測試：custom.mycli 有 sub ['x','s']、api ['x','a']，api、MY_KEY 有值 → 執行 x a",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19r",
+      "text": "測試：custom.mycli 有 sub ['x','s']、api ['x','a']，api、MY_KEY 有值 → x s 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19s",
+      "text": "測試：custom.mycli 有 sub ['x','s']、api ['x','a']，sub → env 前置後為 x s",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19t",
+      "text": "測試：custom.mycli 只有 sub、billing 為 api → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19u",
+      "text": "測試：custom.mycli 只有 api、billing 為 sub → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R19v",
+      "text": "測試：custom.mycli 只有 api、billing 為 sub → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R20",
+      "text": "執行審查者的 cwd 是每次在系統暫存區新增的空目錄，不在 git root 之下，prompt 檔與輸出檔不放在其中",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R20b",
+      "text": "grok、gemini 的 argv 不含 `--mode plan`、`--permission-mode plan`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R21",
+      "text": "測試：codex → argv 含 exec -s read-only --skip-git-repo-check --ephemeral -o",
+      "verify_by": "test"
+    },
+    {
+      "id": "R21b",
+      "text": "測試：codex、discussion、content 'C' → argv 最後一個元素為 '-'，stdin 為 'C'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R21c",
+      "text": "測試：codex 的 -o 檔內容為 'A'、stdout 為 'B' → run_reviewer 回傳的審查者輸出為 'A'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R21d",
+      "text": "測試：codex 指定 model 'm1' → argv 含相鄰元素 '-m'、'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R21e",
+      "text": "測試：codex 檔位 effort 為 high → argv 含相鄰元素 '-c'、'model_reasoning_effort=high'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22",
+      "text": "測試：grok、discussion、content 'C' → argv 含相鄰元素 '--prompt-file'、<內容為 'C' 的檔案路徑>",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22b",
+      "text": "測試：grok → argv 含相鄰元素 '--sandbox'、'read-only'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22c",
+      "text": "測試：grok 指定 model 'm1' → argv 含相鄰元素 '-m'、'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22d",
+      "text": "測試：grok 檔位 effort 為 xhigh → argv 含相鄰元素 '--reasoning-effort'、'xhigh'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22e",
+      "text": "測試：grok 的 stdout 為 'B' → run_reviewer 回傳的審查者輸出為 'B'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22f",
+      "text": "測試：grok → argv 含 --no-memory --disable-web-search --no-subagents",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22g",
+      "text": "測試：gemini 的 stdout 為 'B' → run_reviewer 回傳的審查者輸出為 'B'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R22h",
+      "text": "測試：custom.mycli 的 stdout 為 'B' → run_reviewer 回傳的審查者輸出為 'B'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R23",
+      "text": "測試：gemini、discussion、content 'C' → argv 依序含 'agy'、'--sandbox'、相鄰的 '-p' 與 'C'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R23b",
+      "text": "測試：gemini 指定 model 'm1' → argv 含相鄰元素 '--model'、'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R23c",
+      "text": "測試：gemini 檔位選深 → argv 任一元素都不含 'effort'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24",
+      "text": "測試：XAI_API_KEY 為 'secret'、grok＋api → 執行的 argv 任一元素都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24b",
+      "text": "測試：XAI_API_KEY 為 'secret'、grok＋api → 寫入的檔案內容都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24c",
+      "text": "測試：XAI_API_KEY 為 'secret'、grok＋api 失敗時 stderr 含 'secret' → 回傳文字不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24d",
+      "text": "測試：XAI_API_KEY 為 'secret'、grok＋api 失敗時 stdout 含 'secret' → 回傳文字不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24e",
+      "text": "測試：GEMINI_API_KEY 為 'secret'、gemini＋api → 執行的 argv 任一元素都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24f",
+      "text": "測試：custom 的 api_key_env 為 MY_KEY、值為 'secret'、api → argv 任一元素都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24g",
+      "text": "測試：CODEX_API_KEY 為 'secret'、codex＋api → 寫入的檔案內容都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24h",
+      "text": "測試：GEMINI_API_KEY 為 'secret'、gemini＋api → 寫入的檔案內容都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24i",
+      "text": "測試：custom 的 api_key_env 為 MY_KEY、值為 'secret'、api → 寫入的檔案內容都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24j",
+      "text": "測試：CODEX_API_KEY 為 'secret'、codex＋api 失敗時 stderr 含 'secret' → 回傳不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24k",
+      "text": "測試：CODEX_API_KEY 為 'secret'、codex＋api 失敗時 stdout 含 'secret' → 回傳不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24l",
+      "text": "測試：GEMINI_API_KEY 為 's3'、gemini＋api 失敗時 stderr 含 's3' → 回傳不含 's3'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24m",
+      "text": "測試：GEMINI_API_KEY 為 's3'、gemini＋api 失敗時 stdout 含 's3' → 回傳不含 's3'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24n",
+      "text": "測試：custom 的 MY_KEY 為 'secret'、api 失敗時 stderr 含 'secret' → 回傳不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24o",
+      "text": "測試：custom 的 MY_KEY 為 'secret'、api 失敗時 stdout 含 'secret' → 回傳不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24p",
+      "text": "測試：CODEX_API_KEY 為 'secret'、codex＋api 失敗時 -o 檔含 'secret' → 回傳不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R24q",
+      "text": "測試：XAI_API_KEY 為 'secret'，執行不帶參數的 `/reviewer` → 回覆不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R25",
+      "text": "測試：codex＋sub → argv 以 env -u CODEX_API_KEY -u OPENAI_API_KEY codex 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R25b",
+      "text": "測試：grok＋sub → argv 以 env -u XAI_API_KEY -u GROK_CODE_XAI_API_KEY grok 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R25c",
+      "text": "測試：gemini＋sub → argv 以 env -u GEMINI_API_KEY agy 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R25d",
+      "text": "測試：custom.mycli 的 api_key_env 為 'MY_KEY'、sub → argv 以 env -u MY_KEY 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R25e",
+      "text": "測試：gemini＋sub → argv 不含 '--settings'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R25f",
+      "text": "測試：grok＋sub → `$.process.spawn` 的 env 沒有 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26",
+      "text": "測試：CODEX_API_KEY 為 'secret'、codex＋api → 執行的 argv 任一元素都不含 'secret'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26b",
+      "text": "測試：gemini＋api → argv 含相鄰元素 '--settings'、'{\"modelProvider\":\"gemini\"}'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26c",
+      "text": "測試：grok＋api → `$.process.spawn` 的 env.GROK_AUTH_PATH 指向暫存目錄中不存在的檔",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26d",
+      "text": "`system1/` 的 diff 新增行不含 `forced_login_method`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R26e",
+      "text": "`context/progress.md` 寫明 grok API 模式未驗證",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R26f",
+      "text": "`README.md` 的 system1 段落寫明 grok API 模式未驗證",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R26g",
+      "text": "測試：codex＋api → argv 不含相鄰元素 '-u'、'CODEX_API_KEY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26h",
+      "text": "測試：grok＋api → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26i",
+      "text": "測試：gemini＋api → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26j",
+      "text": "測試：custom.mycli 的 api_key_env 為 MY_KEY、api argv 為 ['x','a'] → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R26k",
+      "text": "測試：codex＋api → argv 不含相鄰元素 '-u'、'OPENAI_API_KEY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27",
+      "text": "測試：`~/.gemini/antigravity-cli/settings.json` 的 modelProvider 為 gemini、審查者 gemini＋sub → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27b",
+      "text": "測試：agy settings.json 的 modelProvider 為 gemini、GEMINI_API_KEY 有值、gemini＋api → 執行 agy",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27c",
+      "text": "測試：agy settings.json 的 modelProvider 為 gemini、gemini＋sub → 失敗回傳列 gemini 的 sub 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27d",
+      "text": "測試：agy settings.json 的 modelProvider 為 gemini，`/reviewer` → 列 gemini 的 sub 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27e",
+      "text": "`system1/` 沒有任何程式路徑寫入 `~/.gemini/antigravity-cli/settings.json`",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R27f",
+      "text": "測試：modelProvider 為 gemini、GEMINI_API_KEY 有值，`/reviewer` → 列 gemini 的 api 可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27g",
+      "text": "測試：modelProvider 為 gemini、GEMINI_API_KEY 有值、gemini＋sub → 失敗回傳列 gemini 的 api 可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R27h",
+      "text": "測試：agy settings.json 不存在、`agy models` 退出碼 0、gemini＋sub → 執行 agy",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28",
+      "text": "測試：codex＋sub、找不到 codex 執行檔 → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28b",
+      "text": "測試：codex＋sub、`codex login status` 輸出不含 'ChatGPT' → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28c",
+      "text": "測試：grok＋sub、`grok models` 輸出不含 'logged in with' → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28d",
+      "text": "測試：gemini＋sub、`agy models` 退出碼為 1 → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28e",
+      "text": "測試：codex＋api、CODEX_API_KEY 為空字串 → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28f",
+      "text": "測試：grok＋api、XAI_API_KEY 為空字串 → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28g",
+      "text": "測試：gemini＋api、GEMINI_API_KEY 為空字串 → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28h",
+      "text": "測試：custom.mycli＋api、api_key_env 為 'MY_KEY'、MY_KEY 未設 → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28i",
+      "text": "測試：custom.mycli 的 sub argv[0] 不存在、sub → 審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28j",
+      "text": "測試：codex 未安裝時呼叫 run_reviewer → 失敗回傳列出 codex、grok、gemini 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28k",
+      "text": "測試：全域檔有 custom.mycli、codex 未安裝 → run_reviewer 失敗回傳列出 mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28l",
+      "text": "測試：codex 審查退出碼 1 → run_reviewer 失敗回傳列出 codex、grok、gemini 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28m",
+      "text": "測試：codex 未安裝、grok 已登入、無 XAI_API_KEY → 失敗回傳列 grok 的 sub 可用、api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28n",
+      "text": "測試：codex＋api、CODEX_API_KEY 有值、`codex login status` 不含 'ChatGPT' → 執行 codex exec",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28o",
+      "text": "測試：grok＋api、XAI_API_KEY 有值、`grok models` 不含 'logged in with' → 執行 grok 審查",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28p",
+      "text": "測試：gemini＋api、GEMINI_API_KEY 有值、`agy models` 退出碼 1 → 執行 agy 審查",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28q",
+      "text": "測試：grok＋sub、找不到 grok 執行檔 → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28r",
+      "text": "測試：gemini＋sub、找不到 agy 執行檔 → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28s",
+      "text": "測試：custom.mycli 的 sub argv[0] 不存在、sub → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28t",
+      "text": "測試：codex＋sub、`codex login status` 輸出不含 'ChatGPT' → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28u",
+      "text": "測試：grok＋sub、`grok models` 輸出不含 'logged in with' → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28v",
+      "text": "測試：gemini＋sub、`agy models` 退出碼為 1 → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28w",
+      "text": "測試：codex＋api、CODEX_API_KEY 為空字串 → 回報失敗，文字含 'CODEX_API_KEY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28x",
+      "text": "測試：grok＋api、XAI_API_KEY 為空字串 → 回報失敗，文字含 'XAI_API_KEY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28y",
+      "text": "測試：gemini＋api、GEMINI_API_KEY 為空字串 → 回報失敗，文字含 'GEMINI_API_KEY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R28z",
+      "text": "測試：custom.mycli＋api、api_key_env 為 'MY_KEY'、MY_KEY 未設 → 回報失敗，文字含 'MY_KEY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29",
+      "text": "測試：全域檔 model 為 'm1'、TYPESAFE_API_KEY 有值 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29b",
+      "text": "測試：全域檔 codex、model 為 'm1' → argv 不含 'model_reasoning_effort'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29c",
+      "text": "測試：全域檔 grok、model 為 'm1'、TYPESAFE_API_KEY 有值 → argv 不含 '--reasoning-effort'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29d",
+      "text": "測試：全域檔 grok、model 為 'm1'、TYPESAFE_API_KEY 有值 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29e",
+      "text": "測試：全域檔 gemini、model 為 'm1'、TYPESAFE_API_KEY 有值 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29f",
+      "text": "測試：mycli 有 tiers、model 為 'm1'、TYPESAFE_API_KEY 有值 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29g",
+      "text": "測試：mycli 有 tiers、model 為 'm1' → argv 中含 {effort} 的元素已移除",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29h",
+      "text": "測試：全域檔 codex、專案檔 {model:'m2'}、TYPESAFE_API_KEY 有值 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R29i",
+      "text": "測試：全域檔 codex、專案檔 {model:'m2'}、TYPESAFE_API_KEY 有值 → argv 不含 'model_reasoning_effort'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30",
+      "text": "測試：codex、無 model、Jev 回 0.5 → argv 的 model 為 gpt-6.2-astra、effort 為 high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30b",
+      "text": "測試：codex、無 model、Jev 回 0.49 → argv 的 model 為 gpt-6.2-sol、effort 為 medium",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30c",
+      "text": "測試：grok、無 model、Jev 回 0.9 → argv 的 model 為 grok-4.7、effort 為 xhigh",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30d",
+      "text": "測試：grok、無 model、Jev 回 0.1 → argv 的 model 為 grok-4.7、effort 為 medium",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30e",
+      "text": "測試：gemini、無 model、Jev 回 0.9 → argv 的 model 為 gemini-4-carbon-high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30f",
+      "text": "測試：gemini、無 model、Jev 回 0.1 → argv 的 model 為 gemini-4-hydrogen-medium",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30g",
+      "text": "測試：全域檔 tiers.codex.deep.model 為 'm9'、Jev 回 0.9 → argv 的 model 為 m9",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30h",
+      "text": "測試：自訂 CLI 沒有 tiers、無 model、TYPESAFE_API_KEY 有值 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30i",
+      "text": "測試：全域檔 tiers.codex.deep.effort 為 'low'、Jev 回 0.9 → argv 的 effort 為 low",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30j",
+      "text": "測試：全域檔 codex＋'m1'、專案檔僅 {reviewer:'grok'}、Jev 回 0.9 → model grok-4.7、effort xhigh",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30k",
+      "text": "測試：全域檔 tiers.mycli.deep.model 為 'm9'、Jev 回 0.9 → mycli argv 的 {model} 換成 m9",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30l",
+      "text": "測試：全域檔 tiers.mycli.deep.effort 為 'high'、Jev 回 0.9 → mycli 的 {effort} 換成 high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30m",
+      "text": "測試：全域檔 tiers.mycli.fast.model 為 'm8'、Jev 回 0.1 → mycli argv 的 {model} 換成 m8",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30n",
+      "text": "測試：kind 為 discussion、codex、無 model、Jev 回 0.9 → model gpt-6.2-astra、effort high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30o",
+      "text": "測試：kind 為 code_review、codex、無 model、Jev 回 0.9 → model gpt-6.2-astra、effort high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30p",
+      "text": "測試：全域檔 tiers.grok.deep.model 為 'm9'、Jev 回 0.9、grok → argv 的 model 為 m9",
+      "verify_by": "test"
+    },
+    {
+      "id": "R30q",
+      "text": "測試：全域檔 tiers.gemini.fast.model 為 'm8'、Jev 回 0.1、gemini → argv 的 model 為 m8",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31",
+      "text": "測試：無 TYPESAFE_API_KEY、codex、無 model → argv 不含 '-m'、'-c'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31b",
+      "text": "測試：Jev 超過 3 秒未回應、codex、無 model → argv 不含 '-m'、'-c'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31c",
+      "text": "測試：Jev 回 HTTP 500、codex、無 model → argv 不含 '-m'、'-c'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31d",
+      "text": "測試：Jev 回 '{}'、codex、無 model → argv 不含 '-m'、'-c'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31e",
+      "text": "測試：Jev 回 HTTP 500、grok、無 model → argv 不含 '-m'、'--reasoning-effort'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31f",
+      "text": "測試：Jev 回 HTTP 500、gemini、無 model → argv 不含 '--model'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31g",
+      "text": "測試：全域檔有 tiers.mycli、Jev 回 HTTP 500 → mycli argv 中含 {model}、{effort} 的元素已移除",
+      "verify_by": "test"
+    },
+    {
+      "id": "R31h",
+      "text": "無 TYPESAFE_API_KEY、逾時、錯誤、格式不符四種情況，codex、grok、gemini、自訂 CLI 都不帶 model 與 effort",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R32",
+      "text": "測試：content 為 'SECRET_BODY'、TYPESAFE_API_KEY 有值 → fetch 的 body 不含 'SECRET_BODY'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32b",
+      "text": "送往 Jev 的 state 只有任務類型、一句目的、條目數、內容長度四項",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R32c",
+      "text": "送往 Jev 的 questions 只有一題「這次審查是否需要深入推理」",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R32d",
+      "text": "呼叫 Jev 的 URL 為 `https://api.typesafe.ai/v1/systemone`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R32e",
+      "text": "測試：TYPESAFE_API_KEY 有值、Agent hook 收到 general-purpose 呼叫 → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32f",
+      "text": "測試：kind 為 discussion、未帶 item_count → fetch body 的條目數為 0",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32g",
+      "text": "測試：kind 為 code_review、未帶 item_count → fetch body 的條目數為 0",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32h",
+      "text": "測試：首次 cold_read 帶 item_count 7 → fetch body 的條目數為 7",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32i",
+      "text": "測試：purpose 為 'P1'、TYPESAFE_API_KEY 有值 → fetch body 的目的為 'P1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32j",
+      "text": "測試：kind 為 discussion、content 為 'abcde' → fetch body 的內容長度為 5",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32k",
+      "text": "測試：kind 為 code_review → fetch body 的任務類型為 'code_review'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32l",
+      "text": "測試：kind 為 discussion → fetch body 的任務類型為 'discussion'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R32m",
+      "text": "測試：首次 cold_read → fetch body 的任務類型為 'cold_read'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R33",
+      "text": "測試：grok＋sub＋'m1' 成功、stdout 為 'B' → 回傳含 grok、sub、m1、B",
+      "verify_by": "test"
+    },
+    {
+      "id": "R33b",
+      "text": "測試：grok 退出碼 1、stderr 為 'quota exceeded' → 回傳含 'quota exceeded'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R33c",
+      "text": "測試：grok 審查執行滿 30 分鐘仍未結束 → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R33d",
+      "text": "測試：grok 審查執行滿 30 分鐘仍未結束 → `$.process.spawn` 的子程序被結束",
+      "verify_by": "test"
+    },
+    {
+      "id": "R33e",
+      "text": "測試：grok 審查在第 29 分鐘以退出碼 0、輸出 'B' 結束 → run_reviewer 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R33f",
+      "text": "run_reviewer 的逾時計時與等待不會耗盡 hook 的 10 秒預算（HookBudget）：審查者執行數分鐘後仍回傳其輸出",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R33g",
+      "text": "codex、grok、gemini、自訂 CLI 的審查都經同一個執行函式，逾時與輸出處理只寫在其中一份",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R33h",
+      "text": "測試：grok＋api＋'m1' 成功、stdout 為 'B' → 回傳含 grok、api、m1、B",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34",
+      "text": "測試：kind 為 discussion、退出碼 1、輸出 'B' → 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34b",
+      "text": "測試：kind 為 discussion、退出碼 0、輸出空白 → 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34c",
+      "text": "測試：kind 為 cold_read、退出碼 0、輸出 'B' 而無結論 → 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34d",
+      "text": "測試：kind 為 cold_read、退出碼 0、最後一個非空行為「結論：同意」→ 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34e",
+      "text": "測試：kind 為 cold_read、退出碼 0、最後一個非空行為「結論：仍有意見」→ 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34f",
+      "text": "測試：kind 為 discussion、退出碼 0、輸出 'B' 而無結論 → 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34g",
+      "text": "測試：kind 為 code_review、退出碼 0、輸出 'B' 而無結論 → 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34h",
+      "text": "測試：codex、kind 為 code_review、content 'C' → stdin 為 'C'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34i",
+      "text": "測試：codex、kind 為 cold_read、content 'C' → stdin 以 'C' 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34j",
+      "text": "測試：codex、cold_read、content 'C' → stdin 在 'C' 之後含「結論：同意」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34k",
+      "text": "測試：codex、cold_read、content 'C' → stdin 在 'C' 之後含「結論：仍有意見」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34l",
+      "text": "測試：grok、cold_read、content 'C' → --prompt-file 檔在 'C' 之後含「結論：仍有意見」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34m",
+      "text": "測試：gemini、cold_read、content 'C' → -p 的值在 'C' 之後含「結論：仍有意見」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34n",
+      "text": "測試：custom 的 prompt 為 'stdin'、cold_read、content 'C' → stdin 在 'C' 之後含「結論：仍有意見」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34o",
+      "text": "cold_read 時程式附加的文字要求最後一行固定寫「結論：同意」或「結論：仍有意見」",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R34p",
+      "text": "測試：custom 的 prompt 為 'arg'、cold_read、'C' → {prompt} 的值在 'C' 之後含「結論：仍有意見」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34q",
+      "text": "測試：custom 的 prompt 為 'file'、cold_read、'C' → {prompt_file} 檔在 'C' 之後含「結論：仍有意見」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34r",
+      "text": "測試：codex、cold_read、退出碼 0、-o 末行「結論：同意」、stdout 空 → 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34s",
+      "text": "測試：codex、cold_read、退出碼 0、-o 為 'A'、stdout 末行「結論：同意」→ 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34t",
+      "text": "測試：codex、discussion、退出碼 0、-o 為 'A'、stdout 空 → 回報成功",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34u",
+      "text": "測試：codex、discussion、退出碼 0、-o 空、stdout 為 'B' → 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34v",
+      "text": "測試：grok、cold_read、content 'C' → --prompt-file 檔在 'C' 之後含「結論：同意」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34w",
+      "text": "測試：gemini、cold_read、content 'C' → -p 的值在 'C' 之後含「結論：同意」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34x",
+      "text": "測試：custom 的 prompt 為 'arg'、cold_read、'C' → {prompt} 的值在 'C' 之後含「結論：同意」",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34y",
+      "text": "測試：kind 為 cold_read、退出碼 1、末行「結論：同意」→ 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R34z",
+      "text": "測試：kind 為 cold_read、退出碼 0、「結論：同意」之後另有非空行 'x' → 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35",
+      "text": "測試：全域檔 codex＋sub、codex 執行失敗 → grok、agy 審查執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35b",
+      "text": "測試：codex＋sub 執行失敗、CODEX_API_KEY 有值 → `codex exec` 執行次數為 1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35c",
+      "text": "測試：grok＋sub 執行失敗、XAI_API_KEY 有值 → grok 審查執行次數為 1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35d",
+      "text": "測試：gemini＋sub 執行失敗、GEMINI_API_KEY 有值 → agy 審查執行次數為 1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35e",
+      "text": "測試：grok＋sub 未登入、XAI_API_KEY 有值 → codex、grok、agy 審查執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35f",
+      "text": "測試：codex＋api、CODEX_API_KEY 未設、已登入 ChatGPT → `codex exec` 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R35g",
+      "text": "測試：custom.mycli＋sub 執行失敗、MY_KEY 有值、有 api → mycli 審查執行次數為 1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36",
+      "text": "測試：首次 cold_read 以 grok＋sub＋'m1' 成功 → checks.reviewer 存 grok、sub、m1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36b",
+      "text": "測試：cold_read 首次成功、codex 檔位選深 → 規格檔 checks.reviewer 的 effort 為 high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36c",
+      "text": "測試：cold_read 首次執行失敗 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36d",
+      "text": "測試：cold_read 成功 → 規格檔 status 仍為 draft",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36e",
+      "text": "測試：含 checks.reviewer 的 draft 規格以同 spec_id 重送 submit_plan → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36f",
+      "text": "測試：cold_read 首次成功、codex 檔位選深 → checks.reviewer 的 model 為 gpt-6.2-astra",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36g",
+      "text": "測試：cold_read 首次成功、codex、無 model、Jev 回 HTTP 500 → checks.reviewer 沒有 model、effort",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36h",
+      "text": "測試：首次 cold_read、專案檔 api、使用者拒絕 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36i",
+      "text": "測試：首次 cold_read、專案檔 api、`$.ui.ask` reject → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36j",
+      "text": "測試：首次 cold_read 退出碼 0、輸出 'B' 而無結論行 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36k",
+      "text": "測試：首次 cold_read 退出碼 1 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36l",
+      "text": "測試：首次 cold_read、codex 未安裝 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36m",
+      "text": "測試：首次 cold_read、grok 執行滿 30 分鐘未結束 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36n",
+      "text": "測試：首次 cold_read 退出碼 0、輸出空白 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36o",
+      "text": "測試：首次 cold_read、codex 未登入 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36p",
+      "text": "測試：首次 cold_read、codex＋api、CODEX_API_KEY 未設 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36q",
+      "text": "測試：首次 cold_read 缺結論行失敗，第 2 次呼叫帶 grok＋sub → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36r",
+      "text": "測試：首次 cold_read、專案檔 api、使用者拒絕，再次呼叫 cold_read → 再詢問 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36s",
+      "text": "測試：首次 cold_read、codex、-o 末行「結論：同意」、stdout 空 → checks.reviewer 存 codex",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36t",
+      "text": "測試：首次 cold_read 帶 grok＋sub 改選、退出碼 1 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36u",
+      "text": "測試：首次 cold_read 以 codex＋api 成功 → checks.reviewer 存 codex、api",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36v",
+      "text": "測試：首次 cold_read 以 custom.mycli＋sub 成功 → checks.reviewer 存 mycli、sub",
+      "verify_by": "test"
+    },
+    {
+      "id": "R36w",
+      "text": "測試：kind 為 discussion 帶 draft 規格的 spec_id 成功 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37",
+      "text": "測試：checks.reviewer 為 grok，全域檔改為 codex，再呼叫 cold_read → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37b",
+      "text": "測試：checks.reviewer 沒有 model、TYPESAFE_API_KEY 有值，呼叫 cold_read → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37c",
+      "text": "測試：checks.reviewer 的 effort 為 high，第 2 次 cold_read → 執行的 argv 帶 effort high",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37d",
+      "text": "測試：checks.reviewer 為 grok、grok 未安裝，呼叫 cold_read → 其他審查者執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37e",
+      "text": "測試：checks.cold_read 已有一筆，第 2 次 cold_read 失敗 → checks.cold_read 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37f",
+      "text": "測試：checks.reviewer 為 codex＋sub＋'m9'＋high，第 2 次 cold_read → argv 的 model 為 m9",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37g",
+      "text": "測試：checks.reviewer 含 model、effort，TYPESAFE_API_KEY 有值，呼叫 cold_read → fetch 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37h",
+      "text": "測試：checks.reviewer 為 codex、無 model 與 effort，第 2 次 cold_read → argv 不含 '-m'、'-c'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37i",
+      "text": "測試：checks.reviewer 為 codex、無 model，全域檔 model 改為 'm1'，cold_read → argv 不含 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37j",
+      "text": "測試：checks.reviewer 為 codex＋sub，全域檔改為 api，cold_read → argv 含 -u CODEX_API_KEY",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37k",
+      "text": "測試：checks.reviewer 為 grok＋api、專案未核准，第 2 次 cold_read → `$.ui.ask` 呼叫 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37l",
+      "text": "測試：checks.reviewer 為 grok＋sub，第 2 次 cold_read 退出碼 1 → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37m",
+      "text": "測試：checks.reviewer 為 grok＋sub、grok 未安裝，第 2 次 cold_read → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37n",
+      "text": "測試：checks.reviewer 為 grok＋api，第 2 次 cold_read → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37o",
+      "text": "測試：checks.reviewer 為 codex＋api，全域檔改為 sub，第 2 次 cold_read → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37p",
+      "text": "測試：checks.reviewer 為 gemini＋api，第 2 次 cold_read → argv 含 '--settings'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37q",
+      "text": "測試：checks.reviewer 為 grok、grok 未安裝，呼叫 cold_read → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37r",
+      "text": "測試：checks.reviewer 為 grok、cold_read 因 grok 未安裝失敗，恢復後再呼叫 → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R37s",
+      "text": "測試：checks.reviewer 為 grok＋sub，第 2 次 cold_read 缺結論行 → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38",
+      "text": "測試：規格含 checks.reviewer，confirm_plan 時使用者答「修改」→ 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38b",
+      "text": "測試：規格含 checks.reviewer，confirm_plan 時使用者自由輸入 'x' → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38c",
+      "text": "測試：confirm_plan 詢問兩份含 checks.reviewer 的 draft、答「修改」→ 兩份都沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38d",
+      "text": "測試：含 checks.reviewer 的 confirmed 規格以同 spec_id 重送 submit_plan → 沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38e",
+      "text": "測試：規格含 checks.reviewer，confirm_plan 時使用者答「取消」→ checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38f",
+      "text": "測試：checks.reviewer 為 grok、confirm_plan 答「修改」、全域檔為 codex，再 cold_read → 執行 codex",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38g",
+      "text": "測試：規格 A 含 checks.reviewer，confirm_plan 只詢問 B、答「修改」→ A 的 checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38h",
+      "text": "測試：規格 A 含 checks.reviewer，confirm_plan 只詢問 B、自由輸入 'x' → A 的 checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R38i",
+      "text": "測試：confirm_plan 詢問兩份含 checks.reviewer 的 draft、自由輸入 'x' → 兩份都沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39",
+      "text": "run_reviewer 的 inputSchema 含選填的 reviewer、billing，說明寫明只供冷讀第 1 輪改選",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R39b",
+      "text": "測試：全域檔 codex，首次 cold_read 帶 reviewer 'grok'、billing 'sub' → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39c",
+      "text": "測試：首次 cold_read 帶 reviewer 'grok'、billing 'sub' → `reviewer.json` 寫入 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39d",
+      "text": "測試：規格已有 checks.reviewer，cold_read 帶 grok＋sub → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39e",
+      "text": "測試：首次 cold_read 帶 grok＋api、有 XAI_API_KEY、`$.ui.ask` 答不同意 → CLI 審查 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39f",
+      "text": "測試：首次 cold_read 帶 grok＋api、有 XAI_API_KEY、`$.ui.ask` 答同意 → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39g",
+      "text": "測試：首次 cold_read 帶 grok＋api、有 XAI_API_KEY、`$.ui.ask` reject → CLI 審查 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39h",
+      "text": "測試：kind 為 discussion 帶 reviewer 'grok'、billing 'sub' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39i",
+      "text": "測試：首次 cold_read 帶 grok＋api、專案已在 approved_api_projects → `$.ui.ask` 呼叫 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39j",
+      "text": "測試：首次 cold_read 只帶 reviewer 'grok'、未帶 billing → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39k",
+      "text": "測試：首次 cold_read 只帶 reviewer 'grok'、未帶 billing → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39l",
+      "text": "測試：首次 cold_read 只帶 billing 'sub'、未帶 reviewer → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39m",
+      "text": "測試：首次 cold_read 只帶 billing 'sub'、未帶 reviewer → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39n",
+      "text": "測試：全域檔 codex＋sub＋'m1'，首次 cold_read 帶 grok＋sub → grok 的 argv 不含 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39o",
+      "text": "測試：全域檔 codex＋api＋'m1'，首次 cold_read 帶 codex＋sub → codex 的 argv 不含 'm1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39p",
+      "text": "測試：專案檔 codex＋sub＋'m2'，首次 cold_read 帶 grok＋sub → grok 的 argv 不含 'm2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39q",
+      "text": "測試：規格已有 checks.reviewer，cold_read 帶 grok＋sub → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39r",
+      "text": "測試：kind 為 discussion 帶 reviewer 'grok'、billing 'sub' → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39s",
+      "text": "測試：kind 為 code_review 帶 reviewer 'grok'、billing 'sub' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39t",
+      "text": "測試：kind 為 code_review 帶 reviewer 'grok'、billing 'sub' → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39u",
+      "text": "測試：規格已有 checks.reviewer，cold_read 只帶 billing 'sub' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39v",
+      "text": "測試：kind 為 discussion 只帶 billing 'sub' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39w",
+      "text": "測試：checks.reviewer 為 codex＋sub，cold_read 帶相同的 codex＋sub → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39x",
+      "text": "測試：首次 cold_read 帶 grok＋api、`$.ui.ask` 答同意 → 全域檔 approved_api_projects 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R39y",
+      "text": "測試：全域檔 codex＋'m1'，首次 cold_read 帶 grok＋sub、Jev 0.9 → model grok-4.7、effort xhigh",
+      "verify_by": "test"
+    },
+    {
+      "id": "R40",
+      "text": "record_cold_read 的 unresolved 每筆含 text、reviewer_argument、claude_argument",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R40b",
+      "text": "測試：record_cold_read 帶 unresolved 一筆 reviewer_argument 'u1' → cold_read 紀錄含 'u1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R40c",
+      "text": "測試：confirm_plan 處理紀錄含 codex_argument 的規格、答「確認」→ status 為 confirmed",
+      "verify_by": "test"
+    },
+    {
+      "id": "R40d",
+      "text": "測試：cold_read 舊紀錄用 codex_argument，再呼叫 record_cold_read → 舊紀錄內容不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41",
+      "text": "測試：規格 checks.reviewer 為 grok＋sub＋'m1'，呼叫 record_cold_read → 新紀錄存 grok、sub、m1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41b",
+      "text": "record_cold_read 的 inputSchema 沒有 reviewer、billing、model 輸入欄位",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R41c",
+      "text": "測試：規格沒有 checks.reviewer，record_cold_read 帶 comments 'c1' → 紀錄含 'c1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41d",
+      "text": "測試：規格沒有 checks.reviewer，呼叫 record_cold_read → 新紀錄沒有 reviewer、billing、model 鍵",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41e",
+      "text": "測試：規格 A 的 checks.reviewer 為 grok、B 為 codex，對 B 呼叫 record_cold_read → 新紀錄存 codex",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41f",
+      "text": "測試：規格 A 剛冷讀成功、B 沒有 checks.reviewer，對 B 呼叫 record_cold_read → 無 reviewer 鍵",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41g",
+      "text": "測試：規格 checks.reviewer 為 codex＋sub、無 model，呼叫 record_cold_read → 新紀錄沒有 model 鍵",
+      "verify_by": "test"
+    },
+    {
+      "id": "R41h",
+      "text": "測試：checks.reviewer 為 grok＋sub，呼叫 record_cold_read → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R42",
+      "text": "`system1/hooks/prompts.ts` 的 SPEC_TAIL 不含 `codex exec`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42b",
+      "text": "SPEC_TAIL 第 5 步以「審查者」稱呼審閱方，不以「Codex」稱呼",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42c",
+      "text": "SPEC_TAIL 第 5 步寫明呼叫 `mcp__system1__run_reviewer`，kind 為 cold_read",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42d",
+      "text": "SPEC_TAIL 第 5 步列出 content 的組成：簡報全文、規格全文、三項檢查、前幾輪意見與回覆",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42e",
+      "text": "SPEC_TAIL 第 5 步保留三項檢查：偏離本意、沒有 context 的 agent 會誤會、驗收條件模糊",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42f",
+      "text": "SPEC_TAIL 第 5 步保留三種處置：改簡報、重派 `system1:planner`、不同意則回覆理由",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42g",
+      "text": "SPEC_TAIL 第 5 步保留冷讀最多 5 輪",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42h",
+      "text": "SPEC_TAIL 第 5 步保留輪數規則：討論中重派 planner 續算，使用者在第 6 步要求修改才從第 1 輪重算",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42i",
+      "text": "SPEC_TAIL 寫明第 1 輪審查者不可用時，用 AskUserQuestion 列出可用的審查者或結束",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42j",
+      "text": "SPEC_TAIL 寫明第 2–5 輪審查者不可用時停下、規格維持 draft、保留已完成輪次",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42k",
+      "text": "SPEC_TAIL 寫明恢復後從下一輪續跑、審查者不變",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42l",
+      "text": "SPEC_TAIL 寫明使用者在第 1 輪改選的審查者，以 run_reviewer 的 reviewer、billing 欄位傳入",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42m",
+      "text": "SPEC_TAIL 第 5 步寫明呼叫 run_reviewer 時傳 kind、purpose、content、spec_id、item_count",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42n",
+      "text": "SPEC_TAIL 寫明可用的審查者清單取自 run_reviewer 的失敗回傳",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42o",
+      "text": "SPEC_TAIL 寫明第 1 輪改選的選項把家與計費方式一起列（例：「grok 訂閱」「gemini API」）",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R42p",
+      "text": "SPEC_TAIL 寫明第 1 輪改選的選項只列可用的家與計費組合",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R43",
+      "text": "README.md 的 system1 段落寫明內容會送到選定的審查者",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R43b",
+      "text": "README.md 的 system1 段落寫明 Jev 用來選檔位，只收到任務類型、目的、條目數、內容長度",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R43c",
+      "text": "README.md 含 `/reviewer <家> <sub|api> [model] [--project]` 的用法說明",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R43d",
+      "text": "README.md 含自訂 CLI 的 `custom` 設定範例",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R43e",
+      "text": "README.md 的 system1 段落仍含字串 `context/briefs/`（使用者未提交的變更）",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R44",
+      "text": "`system1/.claude-plugin/plugin.json` 的 description 寫明審查者可切換",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R44b",
+      "text": "`system1/.claude-plugin/plugin.json` 的 description 寫明內容會送到選定的審查者",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R44c",
+      "text": "`system1/.claude-plugin/plugin.json` 的 description 寫明 Jev 的用途、會送出的四項摘要",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R44d",
+      "text": "`system1/.claude-plugin/plugin.json` 的 description 仍含 `context/briefs`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R45",
+      "text": "`.claude-plugin/marketplace.json` 的 system1 description 寫明審查者可切換",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R45b",
+      "text": "`.claude-plugin/marketplace.json` 的 system1 description 寫明內容會送到選定的審查者",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R45c",
+      "text": "`.claude-plugin/marketplace.json` 的 system1 description 寫明 Jev 只收到摘要",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R45d",
+      "text": "`.claude-plugin/marketplace.json` 的 system1 description 仍含「拆題成規格檔」",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R46",
+      "text": "`system1/.claude-plugin/plugin.json` 的 version 為 `0.6.0`",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R47",
+      "text": "`context/specs/20261130-0857-codex-cold-read-replaces-jev.json` 不在變更中",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R47b",
+      "text": "`docs/adr/0002-switchable-reviewer.md` 寫明與 ADR 0001 的差異：Jev 只在未指定 model 時選檔位",
+      "verify_by": "diff"
+    },
+    {
+      "id": "R48",
+      "text": "執行 `claude plugin test system1` 全數通過",
+      "verify_by": "agent"
+    },
+    {
+      "id": "R49",
+      "text": "測試：全域檔 codex＋sub，首次 cold_read 帶 grok＋sub 成功 → checks.reviewer 存 grok、sub",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49b",
+      "text": "測試：首次 cold_read 帶 grok＋sub 成功、Jev 0.9 → checks.reviewer 存 grok-4.7、xhigh",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49c",
+      "text": "測試：首次 cold_read 帶 grok＋api、`$.ui.ask` 答同意、成功 → checks.reviewer 存 grok、api",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49d",
+      "text": "測試：首次 cold_read 帶 grok＋api、`$.ui.ask` 答不同意 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49e",
+      "text": "測試：首次 cold_read 帶 grok＋api、`$.ui.ask` reject → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49f",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 gemini＋api → `$.ui.ask` 呼叫 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49g",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 grok＋sub → `$.ui.ask` 呼叫 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R49h",
+      "text": "測試：首次 cold_read 帶 grok＋api 答同意成功，第 2 次 cold_read → `$.ui.ask` 呼叫 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 gemini＋api、答同意 → 執行 agy",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50b",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 gemini＋api、答同意 → grok 審查執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50c",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 gemini＋api、答同意 → approved_api_projects 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50d",
+      "text": "測試：首次 cold_read 帶 gemini＋api、答同意 → argv 含相鄰元素 '--settings'、'{\"modelProvider\":\"gemini\"}'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50e",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意 → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50f",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50g",
+      "text": "測試：全域檔 grok＋sub，首次 cold_read 帶 codex＋api、答同意 → codex 的 argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50h",
+      "text": "測試：首次 cold_read 帶 mycli＋api、MY_KEY 有值、答同意 → 執行 custom.mycli.api 的 argv",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50i",
+      "text": "測試：全域檔 codex＋api，首次 cold_read 帶 codex＋sub → argv 以 env -u CODEX_API_KEY 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50j",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 grok＋sub → argv 以 env -u XAI_API_KEY 開頭",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50k",
+      "text": "測試：首次 cold_read 帶 grok＋api、`$.ui.ask` 答不同意 → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50l",
+      "text": "測試：首次 cold_read 帶 grok＋api、`$.ui.ask` reject → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50m",
+      "text": "測試：規格已有 checks.reviewer，cold_read 只帶 billing 'sub' → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50n",
+      "text": "測試：kind 為 discussion 只帶 billing 'sub' → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50o",
+      "text": "測試：checks.reviewer 為 codex＋sub，cold_read 帶相同的 codex＋sub → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50p",
+      "text": "測試：首次 cold_read 帶 reviewer 'foo'、billing 'sub' → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50q",
+      "text": "測試：首次 cold_read 帶 reviewer 'foo'、billing 'sub' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50r",
+      "text": "測試：首次 cold_read 帶 reviewer 'grok'、billing 'free' → run_reviewer 回報錯誤",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50s",
+      "text": "測試：首次 cold_read 帶 reviewer 'grok'、billing 'free' → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R50t",
+      "text": "測試：首次 cold_read 帶 mycli＋sub → 執行 custom.mycli.sub 的 argv",
+      "verify_by": "test"
+    },
+    {
+      "id": "R51",
+      "text": "測試：approved_api_projects 為 ['/p']，專案檔 api、答同意 → 值為 ['/p', 專案根目錄]",
+      "verify_by": "test"
+    },
+    {
+      "id": "R51b",
+      "text": "測試：全域檔 codex＋sub＋'m1'，專案檔 grok＋api、答同意 → 全域檔 reviewer、billing、model 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R51c",
+      "text": "測試：全域檔只有 custom 鍵，專案檔 grok＋api＋'m2'、答同意 → 全域檔無 reviewer、billing、model 鍵",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'grok'} 未核准、答同意 → 執行 grok",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52b",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'grok'} 未核准、答同意 → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52c",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'grok'} 未核准、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52d",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {model:'m2'} 未核准、答同意 → codex 的 argv 含 'm2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52e",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {model:'m2'} 未核准、答同意 → codex 的 argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52f",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'gemini'} 未核准、答同意 → agy 的 argv 含 '--settings'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52g",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'gemini'} 未核准、答同意 → agy 的 argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52h",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'mycli'} 未核准、答同意 → 執行 custom.mycli.api",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52i",
+      "text": "測試：全域檔 codex＋api、專案檔僅 {reviewer:'mycli'} 未核准、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52j",
+      "text": "測試：全域檔 codex＋sub、專案檔僅 {billing:'api'} 未核准、答同意 → codex 的 argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R52k",
+      "text": "測試：專案檔 grok＋api 未核准、有 XAI_API_KEY、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53",
+      "text": "測試：kind 為 discussion、專案檔 api 未核准 → `$.ui.ask` 呼叫 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53b",
+      "text": "測試：kind 為 code_review、專案檔 api 未核准 → `$.ui.ask` 呼叫 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53c",
+      "text": "測試：首次 cold_read、專案檔 api 未核准、未帶改選欄位 → `$.ui.ask` 呼叫 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53d",
+      "text": "測試：kind 為 discussion、專案檔 api 未核准、使用者拒絕 → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53e",
+      "text": "測試：kind 為 code_review、專案檔 api 未核准、使用者拒絕 → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53f",
+      "text": "測試：首次 cold_read、專案檔 api 未核准、使用者拒絕 → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53g",
+      "text": "測試：kind 為 discussion、專案檔 api 未核准、使用者拒絕 → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53h",
+      "text": "測試：kind 為 code_review、專案檔 api 未核准、使用者拒絕 → run_reviewer 回報失敗",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53i",
+      "text": "測試：kind 為 discussion、專案檔 api 未核准、`$.ui.ask` reject → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53j",
+      "text": "測試：kind 為 code_review、專案檔 api 未核准、`$.ui.ask` reject → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53k",
+      "text": "測試：kind 為 discussion、專案檔 grok＋api 未核准、答同意 → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R53l",
+      "text": "測試：kind 為 code_review、專案檔 grok＋api 未核准、答同意 → env 含 GROK_AUTH_PATH",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 gemini＋api、答同意 → argv 含 '--settings'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54b",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 gemini＋api、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54c",
+      "text": "測試：首次 cold_read 帶 gemini＋api、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54d",
+      "text": "測試：首次 cold_read 帶 mycli＋api、MY_KEY 有值、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54e",
+      "text": "測試：首次 cold_read 帶 mycli＋api、MY_KEY 有值、答同意 → custom.mycli.sub 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54f",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 mycli＋api、答同意 → 執行 custom.mycli.api",
+      "verify_by": "test"
+    },
+    {
+      "id": "R54g",
+      "text": "測試：專案檔 grok＋api 未核准，首次 cold_read 帶 mycli＋api、答同意 → argv 不含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55",
+      "text": "測試：codex＋sub 未登入 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55b",
+      "text": "測試：grok＋sub 未登入 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55c",
+      "text": "測試：gemini＋sub、`agy models` 退出碼 1 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55d",
+      "text": "測試：codex＋api、CODEX_API_KEY 未設 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55e",
+      "text": "測試：grok＋api、XAI_API_KEY 未設 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55f",
+      "text": "測試：gemini＋api、GEMINI_API_KEY 未設 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55g",
+      "text": "測試：mycli＋api、MY_KEY 未設 → 失敗回傳列 codex、grok、gemini、mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55h",
+      "text": "測試：全域檔有 custom.mycli、codex＋sub 未登入 → 失敗回傳列 mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55i",
+      "text": "測試：全域檔有 custom.mycli、codex＋api、CODEX_API_KEY 未設 → 失敗回傳列 mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55j",
+      "text": "測試：cold_read 缺結論行 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55k",
+      "text": "測試：grok 審查執行滿 30 分鐘未結束 → 失敗回傳列 codex、grok、gemini 的 sub 與 api 可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55l",
+      "text": "測試：全域檔有 custom.mycli、cold_read 缺結論行 → 失敗回傳列 mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R55m",
+      "text": "測試：全域檔有 custom.mycli、codex 審查退出碼 1 → 失敗回傳列 mycli 的可用狀態",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56",
+      "text": "測試：規格 checks.reviewer 為 grok、全域檔 codex，discussion 帶其 spec_id → 執行 codex",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56b",
+      "text": "測試：規格 checks.reviewer 為 grok、全域檔 codex，code_review 帶其 spec_id → 執行 codex",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56c",
+      "text": "測試：checks.reviewer 為 grok、全域檔 codex，discussion 帶其 spec_id 成功 → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56d",
+      "text": "測試：checks.reviewer 為 grok、全域檔 codex，code_review 帶其 spec_id 成功 → checks.reviewer 不變",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56e",
+      "text": "測試：kind 為 code_review 帶 draft 規格的 spec_id 成功 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56f",
+      "text": "測試：checks.reviewer 為 codex＋'m9'、全域檔 codex＋'m1'，discussion 帶 spec_id → argv 的 model 為 m1",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56g",
+      "text": "測試：checks.reviewer 為 codex＋api、全域檔 codex＋sub，discussion 帶 spec_id → argv 含 '-u'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R56h",
+      "text": "測試：checks.reviewer 為 codex＋'m9'、全域檔無 model，discussion 帶 spec_id、Jev 0.9 → fetch 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意、退出碼 1 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57b",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意、缺結論行 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57c",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意、輸出空白 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57d",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意、滿 30 分鐘未結束 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57e",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意後退出碼 1，再帶 grok＋api → 再詢問 1 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57f",
+      "text": "測試：首次 cold_read 帶 grok＋api、答同意後缺結論行，再帶 codex＋sub → 執行 codex",
+      "verify_by": "test"
+    },
+    {
+      "id": "R57g",
+      "text": "測試：首次 cold_read 帶 grok＋sub 改選、缺結論行 → 規格檔沒有 checks.reviewer",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58",
+      "text": "測試：OPENAI_API_KEY 為 's2'、codex＋api 失敗時 stderr 含 's2' → 回傳不含 's2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58b",
+      "text": "測試：OPENAI_API_KEY 為 's2'、codex＋api 失敗時 stdout 含 's2' → 回傳不含 's2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58c",
+      "text": "測試：OPENAI_API_KEY 為 's2'、codex＋api 失敗時 -o 檔含 's2' → 回傳不含 's2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58d",
+      "text": "測試：GROK_CODE_XAI_API_KEY 為 's4'、grok＋api 失敗時 stderr 含 's4' → 回傳不含 's4'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58e",
+      "text": "測試：GROK_CODE_XAI_API_KEY 為 's4'、grok＋api 失敗時 stdout 含 's4' → 回傳不含 's4'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58f",
+      "text": "測試：CODEX_API_KEY 為 's1'、grok＋sub 失敗時 stderr 含 's1' → 回傳不含 's1'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58g",
+      "text": "測試：XAI_API_KEY 為 's5'、codex＋sub 失敗時 -o 檔含 's5' → 回傳不含 's5'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58h",
+      "text": "測試：GEMINI_API_KEY 為 's3'、codex＋sub 失敗時 stdout 含 's3' → 回傳不含 's3'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58i",
+      "text": "測試：custom.mycli 的 MY_KEY 為 's6'、codex＋sub 失敗時 stderr 含 's6' → 回傳不含 's6'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58j",
+      "text": "測試：OPENAI_API_KEY 為 's2'、mycli＋sub 失敗時 stderr 含 's2' → 回傳不含 's2'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R58k",
+      "text": "測試：所有 key 變數為空字串、grok＋sub 失敗時 stderr 為 'quota' → 回傳含 'quota'",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59",
+      "text": "測試：grok 未安裝、XAI_API_KEY 有值，`/reviewer` → 列 grok 的 sub、api 都不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59b",
+      "text": "測試：agy 未安裝、GEMINI_API_KEY 有值，`/reviewer` → 列 gemini 的 sub、api 都不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59c",
+      "text": "測試：mycli 的 sub、api argv[0] 都不存在、MY_KEY 有值，`/reviewer` → mycli 的 sub、api 都不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59d",
+      "text": "測試：codex＋api、CODEX_API_KEY 有值、找不到 codex → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59e",
+      "text": "測試：grok＋api、XAI_API_KEY 有值、找不到 grok → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59f",
+      "text": "測試：gemini＋api、GEMINI_API_KEY 有值、找不到 agy → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59g",
+      "text": "測試：mycli＋api、MY_KEY 有值、api argv[0] 不存在 → 審查者 CLI 執行 0 次",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59h",
+      "text": "測試：codex＋api、CODEX_API_KEY 有值、找不到 codex → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59i",
+      "text": "測試：grok＋api、XAI_API_KEY 有值、找不到 grok → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59j",
+      "text": "測試：gemini＋api、GEMINI_API_KEY 有值、找不到 agy → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59k",
+      "text": "測試：mycli＋api、MY_KEY 有值、api argv[0] 不存在 → run_reviewer 回報未安裝",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59l",
+      "text": "測試：codex 退出碼 1、grok 未安裝、XAI_API_KEY 有值 → 失敗回傳列 grok 的 api 不可用",
+      "verify_by": "test"
+    },
+    {
+      "id": "R59m",
+      "text": "測試：agy 未安裝、modelProvider 為 gemini、GEMINI_API_KEY 有值，`/reviewer` → gemini 的 api 不可用",
+      "verify_by": "test"
+    }
+  ],
+  "out_of_scope": [
+    "改動或取代 OpenAI 的 codex plugin。",
+    "儲存 API key（含 macOS Keychain）。",
+    "不可用時自動換家或自動改計費方式。",
+    "讓審查者讀取 repo。",
+    "改寫各 CLI 自己的設定檔或登入狀態。",
+    "用 Jev 做規格品質檢查或改寫 subagent 的 model。",
+    "遷移舊規格檔。"
+  ],
+  "open_questions": [],
+  "checks": {
+    "round": 1,
+    "revision": 7,
+    "agent": "a8ab39ac379021503",
+    "layer2": {
+      "R1": [],
+      "R2": [],
+      "R3": [],
+      "R4": [],
+      "R5": [],
+      "R5b": [],
+      "R5c": [],
+      "R5d": [],
+      "R6": [],
+      "R6b": [],
+      "R7": [],
+      "R7b": [],
+      "R7c": [],
+      "R7d": [],
+      "R7e": [],
+      "R7f": [],
+      "R8": [],
+      "R8b": [],
+      "R8c": [],
+      "R8d": [],
+      "R8e": [],
+      "R8f": [],
+      "R8g": [],
+      "R8h": [],
+      "R9": [],
+      "R10": [],
+      "R11": [],
+      "R11b": [],
+      "R11c": [],
+      "R11d": [],
+      "R11e": [],
+      "R11f": [],
+      "R11g": [],
+      "R11h": [],
+      "R11i": [],
+      "R11j": [],
+      "R11k": [],
+      "R12": [],
+      "R12b": [],
+      "R12c": [],
+      "R12d": [],
+      "R12e": [],
+      "R12f": [],
+      "R13": [],
+      "R13b": [],
+      "R13c": [],
+      "R13d": [],
+      "R13e": [],
+      "R13f": [],
+      "R13g": [],
+      "R13h": [],
+      "R13i": [],
+      "R13j": [],
+      "R13k": [],
+      "R13l": [],
+      "R13m": [],
+      "R13n": [],
+      "R13o": [],
+      "R13p": [],
+      "R14": [],
+      "R14b": [],
+      "R14c": [],
+      "R14d": [],
+      "R14e": [],
+      "R14f": [],
+      "R14g": [],
+      "R14h": [],
+      "R14i": [],
+      "R14j": [],
+      "R14k": [],
+      "R14l": [],
+      "R14m": [],
+      "R15": [],
+      "R15b": [],
+      "R15c": [],
+      "R15d": [],
+      "R15e": [],
+      "R15f": [],
+      "R15g": [],
+      "R15h": [],
+      "R15i": [],
+      "R15j": [],
+      "R15k": [],
+      "R15l": [],
+      "R15m": [],
+      "R16": [],
+      "R16b": [],
+      "R16c": [],
+      "R16d": [],
+      "R16e": [],
+      "R16f": [],
+      "R16g": [],
+      "R17": [],
+      "R17b": [],
+      "R17c": [],
+      "R17d": [],
+      "R17e": [],
+      "R17f": [],
+      "R17g": [],
+      "R17h": [],
+      "R17i": [],
+      "R17j": [],
+      "R17k": [],
+      "R17l": [],
+      "R17m": [],
+      "R17n": [],
+      "R17o": [],
+      "R18": [],
+      "R18b": [],
+      "R18c": [],
+      "R18d": [],
+      "R18e": [],
+      "R18f": [],
+      "R18g": [],
+      "R18h": [],
+      "R18i": [],
+      "R18j": [],
+      "R18k": [],
+      "R18l": [],
+      "R18m": [],
+      "R18n": [],
+      "R18o": [],
+      "R18p": [],
+      "R19": [],
+      "R19b": [],
+      "R19c": [],
+      "R19d": [],
+      "R19e": [],
+      "R19f": [],
+      "R19g": [],
+      "R19h": [],
+      "R19i": [],
+      "R19j": [],
+      "R19k": [],
+      "R19l": [],
+      "R19m": [],
+      "R19n": [],
+      "R19o": [],
+      "R19p": [],
+      "R19q": [],
+      "R19r": [],
+      "R19s": [],
+      "R19t": [],
+      "R19u": [],
+      "R19v": [],
+      "R20": [],
+      "R20b": [],
+      "R21": [],
+      "R21b": [],
+      "R21c": [],
+      "R21d": [],
+      "R21e": [],
+      "R22": [],
+      "R22b": [],
+      "R22c": [],
+      "R22d": [],
+      "R22e": [],
+      "R22f": [],
+      "R22g": [],
+      "R22h": [],
+      "R23": [],
+      "R23b": [],
+      "R23c": [],
+      "R24": [],
+      "R24b": [],
+      "R24c": [],
+      "R24d": [],
+      "R24e": [],
+      "R24f": [],
+      "R24g": [],
+      "R24h": [],
+      "R24i": [],
+      "R24j": [],
+      "R24k": [],
+      "R24l": [],
+      "R24m": [],
+      "R24n": [],
+      "R24o": [],
+      "R24p": [],
+      "R24q": [],
+      "R25": [],
+      "R25b": [],
+      "R25c": [],
+      "R25d": [],
+      "R25e": [],
+      "R25f": [],
+      "R26": [],
+      "R26b": [],
+      "R26c": [],
+      "R26d": [],
+      "R26e": [],
+      "R26f": [],
+      "R26g": [],
+      "R26h": [],
+      "R26i": [],
+      "R26j": [],
+      "R26k": [],
+      "R27": [
+        "long:101"
+      ],
+      "R27b": [
+        "long:83"
+      ],
+      "R27c": [
+        "long:81"
+      ],
+      "R27d": [],
+      "R27e": [],
+      "R27f": [],
+      "R27g": [],
+      "R27h": [],
+      "R28": [],
+      "R28b": [],
+      "R28c": [],
+      "R28d": [],
+      "R28e": [],
+      "R28f": [],
+      "R28g": [],
+      "R28h": [],
+      "R28i": [],
+      "R28j": [],
+      "R28k": [],
+      "R28l": [],
+      "R28m": [],
+      "R28n": [],
+      "R28o": [],
+      "R28p": [],
+      "R28q": [],
+      "R28r": [],
+      "R28s": [],
+      "R28t": [],
+      "R28u": [],
+      "R28v": [],
+      "R28w": [],
+      "R28x": [],
+      "R28y": [],
+      "R28z": [],
+      "R29": [],
+      "R29b": [],
+      "R29c": [],
+      "R29d": [],
+      "R29e": [],
+      "R29f": [],
+      "R29g": [],
+      "R29h": [],
+      "R29i": [
+        "long:84"
+      ],
+      "R30": [],
+      "R30b": [],
+      "R30c": [],
+      "R30d": [],
+      "R30e": [],
+      "R30f": [],
+      "R30g": [],
+      "R30h": [],
+      "R30i": [],
+      "R30j": [],
+      "R30k": [],
+      "R30l": [],
+      "R30m": [],
+      "R30n": [],
+      "R30o": [],
+      "R30p": [],
+      "R30q": [],
+      "R31": [],
+      "R31b": [],
+      "R31c": [],
+      "R31d": [],
+      "R31e": [],
+      "R31f": [],
+      "R31g": [],
+      "R31h": [],
+      "R32": [],
+      "R32b": [],
+      "R32c": [],
+      "R32d": [],
+      "R32e": [],
+      "R32f": [],
+      "R32g": [],
+      "R32h": [],
+      "R32i": [],
+      "R32j": [],
+      "R32k": [],
+      "R32l": [],
+      "R32m": [],
+      "R33": [],
+      "R33b": [],
+      "R33c": [],
+      "R33d": [],
+      "R33e": [],
+      "R33f": [],
+      "R33g": [],
+      "R33h": [],
+      "R34": [],
+      "R34b": [],
+      "R34c": [],
+      "R34d": [],
+      "R34e": [],
+      "R34f": [],
+      "R34g": [],
+      "R34h": [],
+      "R34i": [],
+      "R34j": [],
+      "R34k": [],
+      "R34l": [],
+      "R34m": [],
+      "R34n": [],
+      "R34o": [],
+      "R34p": [],
+      "R34q": [],
+      "R34r": [],
+      "R34s": [],
+      "R34t": [],
+      "R34u": [],
+      "R34v": [],
+      "R34w": [],
+      "R34x": [],
+      "R34y": [],
+      "R34z": [],
+      "R35": [],
+      "R35b": [],
+      "R35c": [],
+      "R35d": [],
+      "R35e": [],
+      "R35f": [],
+      "R35g": [],
+      "R36": [],
+      "R36b": [],
+      "R36c": [],
+      "R36d": [],
+      "R36e": [],
+      "R36f": [],
+      "R36g": [],
+      "R36h": [],
+      "R36i": [],
+      "R36j": [],
+      "R36k": [],
+      "R36l": [],
+      "R36m": [],
+      "R36n": [],
+      "R36o": [],
+      "R36p": [],
+      "R36q": [],
+      "R36r": [],
+      "R36s": [],
+      "R36t": [],
+      "R36u": [],
+      "R36v": [],
+      "R36w": [],
+      "R37": [],
+      "R37b": [],
+      "R37c": [],
+      "R37d": [],
+      "R37e": [],
+      "R37f": [],
+      "R37g": [],
+      "R37h": [],
+      "R37i": [],
+      "R37j": [],
+      "R37k": [],
+      "R37l": [],
+      "R37m": [],
+      "R37n": [],
+      "R37o": [],
+      "R37p": [],
+      "R37q": [],
+      "R37r": [],
+      "R37s": [],
+      "R38": [],
+      "R38b": [],
+      "R38c": [],
+      "R38d": [
+        "long:81"
+      ],
+      "R38e": [],
+      "R38f": [],
+      "R38g": [],
+      "R38h": [],
+      "R38i": [],
+      "R39": [],
+      "R39b": [],
+      "R39c": [],
+      "R39d": [],
+      "R39e": [],
+      "R39f": [],
+      "R39g": [],
+      "R39h": [],
+      "R39i": [],
+      "R39j": [],
+      "R39k": [],
+      "R39l": [],
+      "R39m": [],
+      "R39n": [],
+      "R39o": [],
+      "R39p": [],
+      "R39q": [],
+      "R39r": [],
+      "R39s": [],
+      "R39t": [],
+      "R39u": [],
+      "R39v": [],
+      "R39w": [],
+      "R39x": [],
+      "R39y": [],
+      "R40": [],
+      "R40b": [],
+      "R40c": [],
+      "R40d": [],
+      "R41": [],
+      "R41b": [],
+      "R41c": [],
+      "R41d": [],
+      "R41e": [],
+      "R41f": [],
+      "R41g": [],
+      "R41h": [],
+      "R42": [],
+      "R42b": [],
+      "R42c": [],
+      "R42d": [],
+      "R42e": [],
+      "R42f": [],
+      "R42g": [],
+      "R42h": [],
+      "R42i": [],
+      "R42j": [],
+      "R42k": [],
+      "R42l": [],
+      "R42m": [],
+      "R42n": [],
+      "R42o": [],
+      "R42p": [],
+      "R43": [],
+      "R43b": [],
+      "R43c": [],
+      "R43d": [],
+      "R43e": [],
+      "R44": [],
+      "R44b": [],
+      "R44c": [],
+      "R44d": [],
+      "R45": [],
+      "R45b": [],
+      "R45c": [],
+      "R45d": [],
+      "R46": [],
+      "R47": [],
+      "R47b": [],
+      "R48": [],
+      "R49": [],
+      "R49b": [],
+      "R49c": [],
+      "R49d": [],
+      "R49e": [],
+      "R49f": [],
+      "R49g": [],
+      "R49h": [],
+      "R50": [],
+      "R50b": [],
+      "R50c": [],
+      "R50d": [
+        "long:87"
+      ],
+      "R50e": [],
+      "R50f": [],
+      "R50g": [],
+      "R50h": [],
+      "R50i": [],
+      "R50j": [],
+      "R50k": [],
+      "R50l": [],
+      "R50m": [],
+      "R50n": [],
+      "R50o": [],
+      "R50p": [],
+      "R50q": [],
+      "R50r": [],
+      "R50s": [],
+      "R50t": [],
+      "R51": [],
+      "R51b": [],
+      "R51c": [],
+      "R52": [],
+      "R52b": [],
+      "R52c": [],
+      "R52d": [],
+      "R52e": [],
+      "R52f": [],
+      "R52g": [],
+      "R52h": [],
+      "R52i": [],
+      "R52j": [],
+      "R52k": [],
+      "R53": [],
+      "R53b": [],
+      "R53c": [],
+      "R53d": [],
+      "R53e": [],
+      "R53f": [],
+      "R53g": [],
+      "R53h": [],
+      "R53i": [],
+      "R53j": [],
+      "R53k": [],
+      "R53l": [],
+      "R54": [],
+      "R54b": [],
+      "R54c": [],
+      "R54d": [],
+      "R54e": [],
+      "R54f": [],
+      "R54g": [],
+      "R55": [],
+      "R55b": [],
+      "R55c": [],
+      "R55d": [],
+      "R55e": [],
+      "R55f": [],
+      "R55g": [],
+      "R55h": [],
+      "R55i": [],
+      "R55j": [],
+      "R55k": [],
+      "R55l": [],
+      "R55m": [],
+      "R56": [],
+      "R56b": [],
+      "R56c": [
+        "long:81"
+      ],
+      "R56d": [
+        "long:82"
+      ],
+      "R56e": [],
+      "R56f": [
+        "long:87"
+      ],
+      "R56g": [],
+      "R56h": [
+        "long:83"
+      ],
+      "R57": [],
+      "R57b": [],
+      "R57c": [],
+      "R57d": [],
+      "R57e": [],
+      "R57f": [],
+      "R57g": [],
+      "R58": [],
+      "R58b": [],
+      "R58c": [],
+      "R58d": [],
+      "R58e": [],
+      "R58f": [],
+      "R58g": [],
+      "R58h": [],
+      "R58i": [],
+      "R58j": [],
+      "R58k": [],
+      "R59": [],
+      "R59b": [],
+      "R59c": [],
+      "R59d": [],
+      "R59e": [],
+      "R59f": [],
+      "R59g": [],
+      "R59h": [],
+      "R59i": [],
+      "R59j": [],
+      "R59k": [],
+      "R59l": [],
+      "R59m": [
+        "long:82"
+      ]
+    },
+    "cold_read": [
+      {
+        "round": 1,
+        "spec_round": 1,
+        "spec_revision": 3,
+        "at": "2026-12-02T08:59:20.665Z",
+        "comments": [
+          {
+            "text": "[grok/訂閱/grok-4.7 xhigh] R6b、R7、R42c、R42d：SPEC_TAIL 未要求傳 spec_id、item_count、purpose，也未要求結論行，正式冷讀會失敗",
+            "disposition": "edit_brief",
+            "reason": "接受；結論行改由程式附加，SPEC_TAIL 寫明五個欄位"
+          },
+          {
+            "text": "[grok] R27 路徑缺 ~/.gemini 前綴",
+            "disposition": "replan",
+            "reason": "接受；規格漏抄完整路徑"
+          },
+          {
+            "text": "[grok] R17 系列未涵蓋以 /reviewer 選自訂 CLI",
+            "disposition": "edit_brief",
+            "reason": "接受；簡報第 6 點補明"
+          },
+          {
+            "text": "[grok] R36b、R37c 未要求固定檔位選出的 model",
+            "disposition": "edit_brief",
+            "reason": "接受；第 24 點補明"
+          },
+          {
+            "text": "[grok] R15d 未保護 approved_api_projects",
+            "disposition": "edit_brief",
+            "reason": "接受；第 6 點補明"
+          },
+          {
+            "text": "[grok] discussion、code_review 沒有觸發提示",
+            "disposition": "edit_brief",
+            "reason": "接受；寫進工具說明（第 20 點）"
+          },
+          {
+            "text": "[grok] R34f 未涵蓋 code_review 不要求結論行",
+            "disposition": "edit_brief",
+            "reason": "接受；第 21 點補明"
+          },
+          {
+            "text": "[grok] R11、R39n–p 未要求沒有 model 時走 Jev 檔位",
+            "disposition": "edit_brief",
+            "reason": "接受；第 17 點補明"
+          },
+          {
+            "text": "[grok] R39d、R39h 報錯或忽略覆寫兩可",
+            "disposition": "edit_brief",
+            "reason": "接受；第 22 點定為報錯且不執行"
+          },
+          {
+            "text": "[grok] R41 未限定同一 spec_id",
+            "disposition": "edit_brief",
+            "reason": "接受；改由該規格 checks.reviewer 填入"
+          },
+          {
+            "text": "[grok] R24、R26 遮值只測 grok，R26 驗的是變數名而非值",
+            "disposition": "edit_brief",
+            "reason": "接受；第 11 點補明四類都適用"
+          },
+          {
+            "text": "[grok] R16 未驗內容與清除專案檔 model",
+            "disposition": "edit_brief",
+            "reason": "接受；第 6 點補明"
+          },
+          {
+            "text": "[grok] R19j 只測 codex",
+            "disposition": "edit_brief",
+            "reason": "接受；第 8 點補明三家"
+          },
+          {
+            "text": "[grok] R39f 一次性 API 確認可能變成永久核准",
+            "disposition": "edit_brief",
+            "reason": "接受；第 22 點寫明不寫入 approved_api_projects"
+          },
+          {
+            "text": "[grok] R30h 自訂 CLI 有 tiers 的情況無條目",
+            "disposition": "edit_brief",
+            "reason": "接受；第 17 點補明"
+          },
+          {
+            "text": "[grok] R42i 主 session 沒有可用審查者清單",
+            "disposition": "edit_brief",
+            "reason": "接受；run_reviewer 失敗回傳附各家可用狀態"
+          }
+        ],
+        "unresolved": []
+      },
+      {
+        "round": 2,
+        "spec_round": 2,
+        "spec_revision": 4,
+        "at": "2026-12-02T09:22:51.725Z",
+        "comments": [
+          {
+            "text": "[grok] codex -o 檔內容失敗時未遮 key",
+            "disposition": "edit_brief",
+            "reason": "接受；第 31 點"
+          },
+          {
+            "text": "[grok] 改選成功未要求寫入 checks.reviewer，拒絕時未禁止寫入",
+            "disposition": "edit_brief",
+            "reason": "接受；第 22 點"
+          },
+          {
+            "text": "[grok] 第 2 輪失敗未要求 checks.reviewer 不變",
+            "disposition": "edit_brief",
+            "reason": "接受；第 23 點"
+          },
+          {
+            "text": "[grok] discussion、code_review 的 Jev 與條目數未定，失敗退路只測 codex",
+            "disposition": "edit_brief",
+            "reason": "接受；第 18 點，未帶以 0 送出"
+          },
+          {
+            "text": "[grok] 改選時是否仍跑專案檔 API 詢問未定",
+            "disposition": "edit_brief",
+            "reason": "接受；第 22 點，不跑"
+          },
+          {
+            "text": "[grok] /reviewer 未驗合併後設定與可用狀態",
+            "disposition": "edit_brief",
+            "reason": "接受；第 6 點"
+          },
+          {
+            "text": "[grok] 合併或改選後 Jev 路徑未驗 model",
+            "disposition": "replan",
+            "reason": "接受；規格補 model"
+          },
+          {
+            "text": "[grok] 暫存目錄可能在 git root 之下",
+            "disposition": "edit_brief",
+            "reason": "接受；第 9 點"
+          },
+          {
+            "text": "[grok] modelProvider 檢查可能誤擋 API 或改寫設定檔",
+            "disposition": "edit_brief",
+            "reason": "接受；第 14 點"
+          },
+          {
+            "text": "[grok] 整層合併與 model 沿用規則衝突",
+            "disposition": "edit_brief",
+            "reason": "接受；第 5 點改寫合併規則"
+          },
+          {
+            "text": "[grok] 未被詢問的規格可能被清除 checks.reviewer",
+            "disposition": "edit_brief",
+            "reason": "接受；第 26 點"
+          },
+          {
+            "text": "[grok] 逾時只測 grok",
+            "disposition": "edit_brief",
+            "reason": "接受其目的；改為共用同一執行函式，不逐家複製測試"
+          },
+          {
+            "text": "[grok] 改選選項未連計費一起列",
+            "disposition": "edit_brief",
+            "reason": "接受；第 22 點"
+          },
+          {
+            "text": "[grok] R14c、R14d 未要求回報錯誤",
+            "disposition": "edit_brief",
+            "reason": "接受；第 5 點"
+          }
+        ],
+        "unresolved": []
+      },
+      {
+        "round": 3,
+        "spec_round": 1,
+        "spec_revision": 5,
+        "at": "2026-12-02T09:43:10.299Z",
+        "comments": [
+          {
+            "text": "[grok] 1 R26g等：grok、gemini、自訂的 API 模式仍可能 env -u 拿掉 key",
+            "disposition": "edit_brief",
+            "reason": "接受；第 13 點"
+          },
+          {
+            "text": "[grok] 2 R15 系列：/reviewer 沒測寫入 api",
+            "disposition": "replan",
+            "reason": "接受；補條目"
+          },
+          {
+            "text": "[grok] 3 R21c、R34d：codex 成功判斷未限定看 -o",
+            "disposition": "edit_brief",
+            "reason": "接受；第 21 點"
+          },
+          {
+            "text": "[grok] 4 R36c 等：各種失敗與拒絕皆不得寫 checks.reviewer",
+            "disposition": "edit_brief",
+            "reason": "接受；第 26 點"
+          },
+          {
+            "text": "[grok] 5 R49f、R39x：專案檔未核准 API 時改選，未驗執行的家與核准清單",
+            "disposition": "replan",
+            "reason": "接受；補條目"
+          },
+          {
+            "text": "[grok] 6 R11d、R39f 等：覆寫或改選為 api 未驗實際走 API 模式",
+            "disposition": "edit_brief",
+            "reason": "接受；第 13 點"
+          },
+          {
+            "text": "[grok] 7 R27c、R27d：gemini api 可能被一起標成不可用",
+            "disposition": "replan",
+            "reason": "接受；補條目"
+          },
+          {
+            "text": "[grok] 8 R19：自訂 CLI 兩組 argv 未依計費擇一",
+            "disposition": "edit_brief",
+            "reason": "接受；第 8 點"
+          },
+          {
+            "text": "[grok] 9 R8：設定檔存在但無 reviewer／billing 的預設",
+            "disposition": "edit_brief",
+            "reason": "接受；第 5 點"
+          },
+          {
+            "text": "[grok] 10 R29b：指定 model 不帶 effort 只測 codex",
+            "disposition": "edit_brief",
+            "reason": "接受；第 16 點"
+          },
+          {
+            "text": "[grok] 11 R34n：自訂 arg、file 傳法未驗附加結論行",
+            "disposition": "edit_brief",
+            "reason": "接受；第 21 點"
+          },
+          {
+            "text": "[grok] 12 R32：Jev state 的目的與長度未驗值",
+            "disposition": "replan",
+            "reason": "接受；補條目"
+          },
+          {
+            "text": "[grok] 13 R14b：專案檔 JSON 壞掉未要求回報",
+            "disposition": "edit_brief",
+            "reason": "接受；第 5 點"
+          },
+          {
+            "text": "[grok] 14 R7c：spec_id 不存在未要求回報錯誤",
+            "disposition": "edit_brief",
+            "reason": "接受；第 21 點"
+          }
+        ],
+        "unresolved": []
+      },
+      {
+        "round": 4,
+        "spec_round": 1,
+        "spec_revision": 6,
+        "at": "2026-12-02T10:04:14.460Z",
+        "comments": [
+          {
+            "text": "[grok] 1 R13：同意寫回全域檔時可能改到其他鍵與清單",
+            "disposition": "edit_brief",
+            "reason": "接受；第 4 點"
+          },
+          {
+            "text": "[grok] 2 R13e、R13f：同意後未驗實際執行",
+            "disposition": "edit_brief",
+            "reason": "接受；第 4 點"
+          },
+          {
+            "text": "[grok] 3 R26c：env 可能沒有 XAI_API_KEY",
+            "disposition": "rebut",
+            "reason": "型別檔寫明 env 疊加於宿主環境，key 會繼承"
+          },
+          {
+            "text": "[grok] 4 API 詢問未限定三種 kind",
+            "disposition": "edit_brief",
+            "reason": "接受；第 4 點"
+          },
+          {
+            "text": "[grok] 5 R50、R50h：改選 API 未驗實際走 API",
+            "disposition": "replan",
+            "reason": "接受；補條目"
+          },
+          {
+            "text": "[grok] 6 未登入、缺 key 的失敗未附可用狀態",
+            "disposition": "edit_brief",
+            "reason": "接受；第 20 點"
+          },
+          {
+            "text": "[grok] 7 checks.reviewer 可能綁住 discussion、code_review",
+            "disposition": "edit_brief",
+            "reason": "接受；第 24 點"
+          },
+          {
+            "text": "[grok] 8 改選 API 同意後失敗可能已寫入",
+            "disposition": "edit_brief",
+            "reason": "接受；第 22 點"
+          },
+          {
+            "text": "[grok] 9 遮值只含主要變數",
+            "disposition": "edit_brief",
+            "reason": "接受；第 31 點"
+          },
+          {
+            "text": "[grok] 10 執行檔不存在時 API 仍可能標可用",
+            "disposition": "edit_brief",
+            "reason": "接受；第 14 點"
+          }
+        ],
+        "unresolved": []
+      },
+      {
+        "round": 5,
+        "spec_round": 1,
+        "spec_revision": 7,
+        "at": "2026-12-02T10:19:48.983Z",
+        "comments": [
+          {
+            "text": "[grok] 第 4 輪第 3 條的反駁可接受；其餘 8 條新意見見 unresolved",
+            "disposition": "rebut",
+            "reason": "已滿 5 輪，8 條列入未同意項目，交使用者決定"
+          }
+        ],
+        "unresolved": [
+          {
+            "text": "1 第 2–5 輪沿用訂閱計費的測試不全（R37 系列、R27）",
+            "codex_argument": "[grok] 只有 codex 測過 -u CODEX_API_KEY；grok、gemini、自訂第 2 輪可能留著 key 走 API，gemini 的 modelProvider 檢查也只覆蓋第一次",
+            "claude_argument": "簡報第 12、14、24 點已要求；若各輪共用同一組指令函式即覆蓋，缺的是測試組合。涉及誤計費，建議補"
+          },
+          {
+            "text": "2 code_review、discussion 不受固定值綁住的測試不全（R56 系列）",
+            "codex_argument": "[grok] code_review 未驗 model、計費；discussion 只驗 fetch 次數",
+            "claude_argument": "簡報第 24 點已寫明；屬測試組合，可用共用解析函式的條目取代"
+          },
+          {
+            "text": "3 第 2 輪沿用各家 model／effort 旗標的測試不全（R37c、R37f）",
+            "codex_argument": "[grok] 只測 codex，其他家第 2 輪可換旗標或 argv",
+            "claude_argument": "簡報第 24 點已寫明；屬測試組合"
+          },
+          {
+            "text": "4 全域檔不存在時同意 API 可能多寫鍵（R13、R51）",
+            "codex_argument": "[grok] 可能把合併結果寫進全域檔，影響其他專案",
+            "claude_argument": "簡報第 4 點已寫明只追加清單；建議補一條測試"
+          },
+          {
+            "text": "5 專案 API 同意後未驗 Jev 檔位（R52、R53k）",
+            "codex_argument": "[grok] 同意分支可能不呼叫 Jev",
+            "claude_argument": "簡報第 16、17 點已寫明；屬測試組合"
+          },
+          {
+            "text": "6 discussion、code_review 同意 API 後未驗寫入核准清單（R53）",
+            "codex_argument": "[grok] 可能每次再問或不記",
+            "claude_argument": "簡報第 4 點已寫明三種 kind 皆適用；屬測試組合"
+          },
+          {
+            "text": "7 失敗回傳的可用狀態未驗另一種計費的值（R55b、R55d）",
+            "codex_argument": "[grok] 可能把仍可用的計費標成不可用",
+            "claude_argument": "若與 /reviewer 共用狀態函式即覆蓋；屬測試組合"
+          },
+          {
+            "text": "8 /reviewer 對壞掉或不合法的專案檔、無設定檔時的顯示未測（R18、R18p）",
+            "codex_argument": "[grok] 可能略過壞檔顯示全域值",
+            "claude_argument": "簡報第 5、6 點已寫明；建議補測試"
+          }
+        ]
+      }
+    ]
+  },
+  "supersedes": [],
+  "confirmed_at": "2026-12-02T10:20:42.842Z",
+  "base_commit": "c250a6f7c69754add48566e159a6ed1bad0227f1"
+}
