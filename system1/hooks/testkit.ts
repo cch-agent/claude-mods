@@ -38,6 +38,8 @@ export type KitOpts = {
   /** $.ui.ask 的回答；'reject' 表示無人可問 */
   answer?: string | 'reject'
   git?: boolean
+  /** mktemp -d 的上層目錄（預設 /tmp）；測試暫存目錄落在專案之下的防護時用 */
+  tmpBase?: string
   /** http.fetch 的回覆；未給則任何 fetch 都算錯誤（並計數） */
   fetch?: (e: any) => { status: number; text: string } | Promise<{ status: number; text: string }>
 }
@@ -45,6 +47,8 @@ export type KitOpts = {
 export type Kit = {
   files: Map<string, string>
   writes: string[]
+  /** 每次 fs.write 的路徑與內容 */
+  wrote: { path: string; text: string }[]
   removed: string[]
   runs: string[][]
   spawns: SpawnSnapshot[]
@@ -63,6 +67,7 @@ export function kit(on: any, o: KitOpts = {}): Kit {
   const k: Kit = {
     files: new Map(Object.entries(o.files ?? {})),
     writes: [],
+    wrote: [],
     removed: [],
     runs: [],
     spawns: [],
@@ -86,7 +91,7 @@ export function kit(on: any, o: KitOpts = {}): Kit {
     }
     if (a === 'git rev-parse HEAD') return ok({ exitCode: 0, stdout: 'abc123\n', stderr: '' })
     if (argv[0] === 'mktemp' && argv[1] === '-d') {
-      const p = `/tmp/s1-${k.mktemps.length + 1}`
+      const p = `${o.tmpBase ?? '/tmp'}/s1-${k.mktemps.length + 1}`
       k.mktemps.push(p)
       return ok({ exitCode: 0, stdout: p + '\n', stderr: '' })
     }
@@ -149,6 +154,7 @@ export function kit(on: any, o: KitOpts = {}): Kit {
   on('fs.write', (_: unknown, e: any) => {
     k.files.set(e.path, e.text)
     k.writes.push(e.path)
+    k.wrote.push({ path: e.path, text: e.text })
     return ok(undefined)
   })
   on('fs.list', (_: unknown, e: any) => {
@@ -186,3 +192,117 @@ export function kit(on: any, o: KitOpts = {}): Kit {
   })
   return k
 }
+
+// ───────────────────────── run_reviewer 的共用世界（T5 的 run-*.test.ts 使用） ─────────────────────────
+
+export const GLOBAL_FILE = `${HOME}/.claude/reviewer.json`
+export const PROJECT_FILE = `${ROOT}/.claude/reviewer.json`
+export const AGY_FILE = `${HOME}/.gemini/antigravity-cli/settings.json`
+export const SPEC_ID = 'spec1'
+export const MYCLI = { mycli: { sub: ['mycli', '-p', '{prompt}'], api: ['mycli', '--api', '{prompt}'], prompt: 'arg', api_key_env: 'MY_KEY' } }
+/** 預設審查者輸出：同時滿足 cold_read 的結論行要求 */
+export const GOOD_OUT = '意見\n結論：同意'
+
+export type Reply = {
+  /** codex 的 -o 檔內容（寫在 io 目錄 /tmp/s1-2/out.txt） */
+  out?: string
+  stdout?: string
+  stderr?: string
+  code?: number
+  hang?: boolean
+  fail?: string
+  /** 分片輸出；給了就取代 stdout／stderr */
+  chunks?: { stream: 'stdout' | 'stderr'; text: string; delayMs?: number }[]
+}
+export type World = {
+  /** 全域檔內容；字串原樣寫入，其他轉 JSON；不給＝檔案不存在 */
+  g?: unknown
+  p?: unknown
+  agy?: unknown
+  env?: Record<string, string>
+  /** 這些執行檔 which 找不到 */
+  missing?: string[]
+  codexIn?: boolean
+  grokIn?: boolean
+  agyIn?: boolean
+  /** 不建立規格檔 */
+  noSpec?: boolean
+  tmpBase?: string
+  reply?: Reply | ((snap: SpawnSnapshot) => Reply)
+  fetch?: KitOpts['fetch']
+  answer?: KitOpts['answer']
+}
+
+const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+
+/** 搭世界並啟動 session。env 一律帶 HOME。 */
+export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
+  const files: Record<string, string> = {}
+  if (w.g !== undefined) files[GLOBAL_FILE] = asText(w.g)
+  if (w.p !== undefined) files[PROJECT_FILE] = asText(w.p)
+  if (w.agy !== undefined) files[AGY_FILE] = asText(w.agy)
+  if (!w.noSpec) {
+    files[`${ROOT}/context/specs/${SPEC_ID}.json`] = JSON.stringify({
+      schema: 1, id: SPEC_ID, status: 'confirmed', created_at: '2026-01-01T00:00:00.000Z', intent: 'i',
+      requirements: [], out_of_scope: [], open_questions: [], checks: { round: 1, revision: 1, agent: 'x', layer2: {} },
+    })
+  }
+  const k = kit(on, {
+    files,
+    env: { HOME, ...w.env },
+    answer: w.answer,
+    tmpBase: w.tmpBase,
+    fetch: w.fetch,
+    run: argv => {
+      const a = argv.join(' ')
+      if (argv[0] === 'which') return { exitCode: w.missing?.includes(argv[1]) ? 1 : 0, stdout: `/bin/${argv[1]}` }
+      if (a.endsWith('codex login status')) return w.codexIn === false ? { exitCode: 1, stdout: 'Not logged in' } : { stdout: 'Logged in using ChatGPT' }
+      if (a.endsWith('grok models')) return w.grokIn === false ? { exitCode: 1, stdout: 'none' } : { stdout: 'logged in with x' }
+      if (a.endsWith('agy models')) return { exitCode: w.agyIn === false ? 1 : 0 }
+      return undefined
+    },
+    spawn: snap => {
+      const r = typeof w.reply === 'function' ? w.reply(snap) : (w.reply ?? {})
+      const script: SpawnScript = { code: r.code ?? 0, hang: r.hang, fail: r.fail }
+      const isCodex = snap.argv.includes('codex')
+      const out = 'out' in r ? r.out : GOOD_OUT
+      if (out !== undefined && isCodex) script.writeFiles = { [`${w.tmpBase ?? '/tmp'}/s1-2/out.txt`]: out }
+      if (r.chunks) script.chunks = r.chunks
+      else {
+        script.chunks = []
+        const so = 'stdout' in r ? r.stdout : isCodex ? '' : GOOD_OUT
+        if (so) script.chunks.push({ stream: 'stdout', text: so })
+        if (r.stderr) script.chunks.push({ stream: 'stderr', text: r.stderr })
+      }
+      return script
+    },
+  })
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT } as any)
+  return k
+}
+
+/** 呼叫 run_reviewer，回傳工具文字。任何「內部錯誤」都視為測試失敗，避免空洞通過。 */
+export async function run($: any, input: Record<string, unknown> = {}): Promise<string> {
+  const r: any = await $.tool.call({
+    tool: 'mcp__system1__run_reviewer',
+    kind: 'discussion',
+    purpose: 'p',
+    content: 'C',
+    ...input,
+  } as any)
+  const text = typeof r === 'string' ? r : (r?.result ?? r?.text ?? JSON.stringify(r))
+  if (String(text).includes('內部錯誤')) throw new Error(`run_reviewer 內部錯誤：${text}`)
+  return String(text)
+}
+
+/** 去掉 env -u 前置後的 argv */
+export const stripEnv = (argv: string[]): string[] => {
+  if (argv[0] !== 'env') return argv
+  let i = 1
+  while (argv[i] === '-u') i += 2
+  return argv.slice(i)
+}
+export const adjacent = (argv: string[], a: string, b: string) => argv.some((x, i) => x === a && argv[i + 1] === b)
+/** 失敗回傳中某審查者的狀態行（「- 名稱：…」） */
+export const rowOf = (text: string, name: string) => text.split('\n').find(l => l.startsWith(`- ${name}：`))

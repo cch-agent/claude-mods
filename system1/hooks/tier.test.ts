@@ -20,13 +20,13 @@ test('R32c：questions 只有一題 noul', () => {
   expect(Object.values(q)[0]).toMatchObject({ type: 'noul' })
 })
 
-test('R30：parseTier 0.5 → deep；R30b：0.49 → fast', () => {
+test('純函式：parseTier 0.5 → deep；純函式：0.49 → fast', () => {
   expect(parseTier(ans(0.5))).toBe('deep')
   expect(parseTier(ans(0.49))).toBe('fast')
   expect(parseTier(ans(0.9))).toBe('deep')
   expect(parseTier(ans(0))).toBe('fast')
 })
 
-test('R31d：parseTier 格式不符 → null', () => {
+test('純函式：parseTier 格式不符 → null', () => {
   for (const t of ['{}', 'not json', ans(1.1), ans(-0.1), ans('0.9'), ans(null), '{"answers":{}}', 'null']) expect(parseTier(t)).toBeNull()
 })
