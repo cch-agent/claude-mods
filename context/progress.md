@@ -1,8 +1,12 @@
 # my-mods 進度與決策
 
 ## 2026-12-02（system1：審查者可切換）
-- 需求：以指令切換審查者（codex／grok／gemini）與訂閱或 API。決策見 `docs/adr/0002-switchable-reviewer.md`；簡報 `context/briefs/20261202-switchable-reviewer.md`。規格 `context/specs/20261202-0824-switchable-reviewer.json`（draft，無 open_questions）。狀態：冷讀改由 grok（訂閱、grok-4.7 xhigh，使用者指示）跑滿 5 輪，仍有 8 條未同意（皆為測試組合缺口，雙方論點在規格 checks.cold_read 第 5 輪），使用者 2026-12-02 已確認規格（553 條，confirmed），8 條列為已知缺口；未實作。分支 `feat/switchable-reviewer`。grok 單輪最長約 12.5 分鐘以上；prompt 約 118KB 時輸出自稱「規格中段被截斷」並自行補讀。
+- 需求：以指令切換審查者（codex／grok／gemini）與訂閱或 API。決策見 `docs/adr/0002-switchable-reviewer.md`；簡報 `context/briefs/20261202-switchable-reviewer.md`。規格 `context/specs/20261202-0824-switchable-reviewer.json`（confirmed）。冷讀改由 grok（訂閱、grok-4.7 xhigh，使用者指示）跑滿 5 輪，仍有 8 條未同意（皆為測試組合缺口，雙方論點在規格 checks.cold_read 第 5 輪），使用者 2026-12-02 已確認規格（553 條，confirmed），8 條列為已知缺口（實作時已加測於 gaps.test.ts）。grok 單輪最長約 12.5 分鐘以上；prompt 約 118KB 時輸出自稱「規格中段被截斷」並自行補讀。
 - 實測：grok、agy 的訂閱模式可用內嵌 prompt 完成冷讀格式；`agy --sandbox` 擋不住寫檔、plan mode 破壞輸出；grok API 模式沒有真 key，未驗證（假設；README 的 system1 段落同樣標示）；codex 當天額度用完，檔位參數未驗證。
+- 實作完成（整合分支 `feat/switchable-reviewer-impl`，尚未併回、未 push）：本機 tickets T1–T8（`.scratch/switchable-reviewer/`，未進版控）。`claude plugin test system1` 738 pass，495 條 test 條目各恰一個測試。兩軸 code-review 無「高」，4 項「中」已修（設定檔讀不到不再當成不存在、失敗末段併入 stderr、寫 prompt 檔失敗附狀態表）。真機以 `--plugin-dir` 跑 `/reviewer` 正常（確認缺檔錯誤可辨識為 ENOENT）。
+- 測試抓不到的部分：persistPin 前的中斷檢查無自動測試（測試環境無法在指定時機中斷 signal）；`run_reviewer` 尚未對真實 CLI 跑過。
+- 待使用者決定：`checks.reviewer` 為 api 時直接執行不詢問，clone 來的規格也一樣。
+- 併回時注意：主工作目錄的 README.md、plugin.json、marketplace.json 有未提交變更，與本分支重疊（內容已納入本分支）。
 
 ## 2026-11-30（system1：決定以 Codex 冷讀取代 Jev）
 - 調查 pikachu／handy-coach／law 的規格紀錄：Jev 三題檢查價值低（3 輪重寫不收斂、confirmed 條目約 2/3 未通過仍放行、抽查 fail 多為誤判），model 改寫無證據。決策見 `docs/adr/0001-codex-cold-read-replaces-jev.md`；用語見 `GLOSSARY.md`。
