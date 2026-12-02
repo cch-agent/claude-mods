@@ -220,3 +220,6 @@ export function isGuardedSpecPath(realPath: string, toplevel: string): boolean {
   if (rest.includes('/') || rest.includes('..')) return false
   return rest.endsWith('.json') && rest.length > '.json'.length
 }
+
+/** submit_plan 重送時，是否作廢固定的審查者：只有既有的非 draft 規格才作廢（draft 重送要保留進行中的固定）。 */
+export const clearsPin = (prev: Pick<Spec, 'status'> | null | undefined): boolean => prev != null && prev.status !== 'draft'

@@ -4,6 +4,7 @@ import {
   DISPOSITIONS,
   VERIFY_BY,
   appendColdRead,
+  clearsPin,
   flagSuspicious,
   formatReport,
   isGuardedSpecPath,
@@ -261,7 +262,7 @@ export const register: Register = on => {
       if (supersedes !== undefined) spec.supersedes = supersedes
       if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
       await writeSpec($, root, id, spec)
-      if (prev && !carryPin) bumpPinEpoch(id)
+      if (clearsPin(prev)) bumpPinEpoch(id)
       const report = formatReport(spec)
       state.written = { seq: state.written.seq + 1, id, report }
       return textResult(report)

@@ -1039,3 +1039,18 @@ test('R41h：checks.reviewer 為 grok＋sub，呼叫 record_cold_read → checks
   await $.tool.call(rec(a.id))
   expect(readJson(w, a.p).checks.reviewer).toEqual({ reviewer: 'grok', billing: 'sub' })
 })
+
+// pinEpoch 是 mod 執行期的模組狀態，測試檔 import 的是另一份實例，看不到 hook 內的 bump；
+// 因此把「submit_plan 重送要不要作廢固定」抽成純函式 clearsPin 測，register.ts 以它決定是否 bumpPinEpoch。
+import { clearsPin } from './plan'
+
+test('submit_plan：第一次送出（無 prev）與 draft 重送（無 checks.reviewer）不作廢固定', () => {
+  expect(clearsPin(null)).toBe(false)
+  expect(clearsPin({ status: 'draft' })).toBe(false)
+})
+
+for (const status of ['confirmed', 'superseded'] as const) {
+  test(`submit_plan：${status} 規格重送作廢固定（pinEpoch +1）`, () => {
+    expect(clearsPin({ status })).toBe(true)
+  })
+}
