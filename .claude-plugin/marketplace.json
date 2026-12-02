@@ -17,7 +17,7 @@
     {
       "name": "system1",
       "source": "./system1",
-      "description": "用 System One 模型（目前 TypeSafe Jev）做判斷的 hook：派 sub-agent 前自動選 model，可開關"
+      "description": "grill／plan 類 skill 收尾時拆題成規格檔、經可切換的審查者（codex／grok／gemini／自訂 CLI，訂閱或 API）冷讀與使用者確認後生效的 hook，內容會送到選定的審查者，Jev 只收到任務類型、目的、條目數、內容長度，可開關"
     }
   ],
   "metadata": {
