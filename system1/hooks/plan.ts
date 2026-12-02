@@ -8,7 +8,8 @@ export interface ColdReadComment { text: string; disposition: Disposition; reaso
 export interface ColdReadUnresolved { text: string; codex_argument: string; claude_argument: string }
 export interface ColdReadInput { spec_id: string; round: number; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
 export interface ColdReadEntry { round: number; spec_round: number; spec_revision: number; at: string; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
-export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; cold_read?: ColdReadEntry[] }
+export interface ReviewerPin { reviewer: string; billing: 'sub' | 'api'; model?: string; effort?: string }
+export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; cold_read?: ColdReadEntry[]; reviewer?: ReviewerPin }
 export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
 export interface SpecInput { spec_id?: string; slug: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions?: OpenQuestion[] }
 

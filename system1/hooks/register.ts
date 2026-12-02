@@ -15,10 +15,14 @@ import {
   type Spec,
 } from './plan'
 import { PLANNER_PROMPT, SPEC_TAIL } from './prompts'
+import { reviewerCommand } from './reviewer-slash'
+import { RUN_DESCRIPTION, RUN_SCHEMA, runReviewer } from './reviewer-tool'
+import { SPEC_ID_RE, getRoot, listSpecFiles, readSpec, withSpecWrite, specsDir, writeSpec, type State } from './spec-store'
 
 const SUBMIT = 'mcp__system1__submit_plan'
 const CONFIRM = 'mcp__system1__confirm_plan'
 const RECORD = 'mcp__system1__record_cold_read'
+const RUN = 'mcp__system1__run_reviewer'
 const GUARDED_TOOLS = ['Write', 'Edit', 'NotebookEdit'] as const
 
 // skill 名稱（含 plugin 前綴）含 grill 或 plan 即視為需要收尾拆題的規格類 skill，不分大小寫
@@ -105,73 +109,6 @@ const RECORD_SCHEMA = {
   required: ['spec_id', 'round', 'comments', 'unresolved'],
 }
 
-const SPEC_ID_RE = /^[A-Za-z0-9-]+$/
-
-/** 不信任檔案內容的 id：必須合法且等於檔名（去 .json），否則視為無效。 */
-const parseSpec = (text: string, fileId: string): Spec | null => {
-  try {
-    const s = JSON.parse(text) as Spec
-    return s && s.schema === 1 && typeof s.id === 'string' && SPEC_ID_RE.test(s.id) && s.id === fileId ? s : null
-  } catch {
-    return null
-  }
-}
-
-type State = { root: Promise<string> | undefined; written: { seq: number; id: string; report: string } }
-const getRoot = ($: any, st: State): Promise<string> =>
-  (st.root ??= (async () => {
-    try {
-      const r = await $.process.run(['git', 'rev-parse', '--show-toplevel'])
-      const top = String(r.stdout ?? '').trim()
-      if (r.exitCode === 0 && top) return top
-    } catch {
-      // 退回 cwd
-    }
-    return $.session.cwd()
-  })())
-
-// 全域寫入序列：所有「讀 → 改 → 寫」規格檔的段落依序執行，避免過期副本覆蓋別人剛寫的內容。
-// 不可包 $.ui.ask（等使用者時不能卡住其他寫入）；不可巢狀呼叫自己。
-let specWriteTail: Promise<unknown> = Promise.resolve()
-const withSpecWrite = <T>(fn: () => Promise<T>): Promise<T> => {
-  const run = specWriteTail.then(fn, fn)
-  specWriteTail = run.catch(() => undefined)
-  return run
-}
-
-const specsDir = (root: string) => `${root}/context/specs`
-
-const listSpecFiles = async ($: any, root: string) => {
-  const dir = specsDir(root)
-  let entries: { name: string; kind: string }[]
-  try {
-    entries = await $.fs.list(dir)
-  } catch {
-    return []
-  }
-  const out: { name: string; text: string }[] = []
-  for (const en of entries) {
-    if (en.kind !== 'file' || !en.name.endsWith('.json')) continue
-    try {
-      out.push({ name: en.name, text: (await $.fs.read(`${dir}/${en.name}`)) as string })
-    } catch {
-      // 讀不到的略過
-    }
-  }
-  return out
-}
-
-const readSpec = async ($: any, root: string, id: string): Promise<Spec | null> => {
-  try {
-    return parseSpec((await $.fs.read(`${specsDir(root)}/${id}.json`)) as string, id)
-  } catch {
-    return null
-  }
-}
-
-const writeSpec = ($: any, root: string, id: string, spec: Spec) =>
-  $.fs.write(`${specsDir(root)}/${id}.json`, JSON.stringify({ ...spec, id }, null, 2) + '\n') as Promise<void>
-
 // 路徑落點：往上找第一個存在的祖先取 realPath，再接上不存在的剩餘段。
 // 剩餘段含 `..` 時回 'unsafe'（無法判斷落點，呼叫端視為受保護）；無法解析回 undefined。
 const placed = async ($: any, path: string): Promise<string | 'unsafe' | undefined> => {
@@ -226,6 +163,25 @@ export const register: Register = on => {
         description: '記錄一輪 Codex 冷讀的意見、處置與未達成同意的項目，寫入規格的 checks.cold_read（只增不改）。主 session 每輪冷讀後呼叫。',
         inputSchema: RECORD_SCHEMA,
         isDeferred: false,
+      })
+    } catch {
+      // 略過
+    }
+    try {
+      await $.tool.register({
+        name: 'run_reviewer',
+        description: RUN_DESCRIPTION,
+        inputSchema: RUN_SCHEMA,
+        isDeferred: false,
+      })
+    } catch {
+      // 略過
+    }
+    try {
+      await $.command.register({
+        name: 'reviewer',
+        description: '查看或切換審查者與計費方式（codex、grok、gemini 或自訂 CLI；sub 或 api）',
+        argumentHint: '[<家> <sub|api> [model] [--project]]',
       })
     } catch {
       // 略過
@@ -432,6 +388,16 @@ export const register: Register = on => {
       return textResult(`已記錄 ${spec_id} 第 ${input.round} 輪冷讀（共 ${updated.checks.cold_read!.length} 筆）。`)
     })
   }).catch(($, e, next) => (next.called ? next(e) : { result: 'record_cold_read 內部錯誤，未寫入。' }))
+
+  on('tool.call', { tool: RUN }, async ($, e: any, next) => {
+    const root = await getRoot($, state)
+    return textResult(await runReviewer($, e, next.signal, root))
+  }).catch(($, e, next) => (next.called ? next(e) : { result: '審查失敗：內部錯誤' }))
+
+  on('command.run', { command: 'reviewer' }, async ($, e: any) => {
+    const root = await getRoot($, state)
+    return { text: await reviewerCommand($, String(e.args ?? ''), root) }
+  }).catch(() => ({ text: '/reviewer 內部錯誤' }))
 
   // 寫入防護：規格檔只能經 submit_plan 修改
   for (const tool of GUARDED_TOOLS) {

@@ -29,7 +29,7 @@ type World = {
   files: Map<string, string>
   writes: string[]
   asked: string[]
-  registered: { tools: any[]; agents: any[] }
+  registered: { tools: any[]; agents: any[]; commands: any[] }
   clock: ReturnType<typeof mock.clock>
 }
 type WorldOpts = {
@@ -48,7 +48,7 @@ function world(on: any, o: WorldOpts = {}): World {
     files: new Map(Object.entries(o.files ?? {})),
     writes: [],
     asked: [],
-    registered: { tools: [], agents: [] },
+    registered: { tools: [], agents: [], commands: [] },
     clock: mock.clock(on),
   }
   const isDir = (p: string) => [...w.files.keys()].some(f => f.startsWith(p + '/')) || p === ROOT
@@ -89,6 +89,7 @@ function world(on: any, o: WorldOpts = {}): World {
     return { result: { questions: e.questions, answers: { [e.questions[0].question]: o.answer ?? '確認' } } } as never
   })
   on('tool.register', (_: unknown, e: any) => { if (e.name === o.failTool) throw new Error('boom'); w.registered.tools.push(e); return { value: { tool: `mcp__system1__${e.name}` } } as never })
+  on('command.register', (_: unknown, e: any) => { w.registered.commands.push(e); return { value: undefined } as never })
   on('agent.register', (_: unknown, e: any) => { w.registered.agents.push(e); return { value: { agent: `system1:${e.name}` } } as never })
   return w
 }
@@ -114,7 +115,7 @@ test('session.start 註冊 submit_plan、confirm_plan、record_cold_read 與 pla
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: ROOT } as any)
   const names = w.registered.tools.map(t => t.name)
-  expect(names).toEqual(['submit_plan', 'confirm_plan', 'record_cold_read'])
+  expect(names).toEqual(['submit_plan', 'confirm_plan', 'record_cold_read', 'run_reviewer'])
   expect(w.registered.tools[0].isDeferred).toBe(false)
   const planner = w.registered.agents[0]
   expect(planner.name).toBe('planner')
@@ -496,11 +497,25 @@ test('skill.prompt：下層 hook 也附加時兩段都保留', async ($, on) => 
   expect(r.text.startsWith('ORIGINAL')).toBe(true)
 })
 
+test('R3：session.start 註冊一次 run_reviewer', async ($, on) => {
+  const w = world(on)
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT } as any)
+  expect(w.registered.tools.filter(t => t.name === 'run_reviewer')).toHaveLength(1)
+})
+
+test('R4：session.start 註冊一次 reviewer 指令', async ($, on) => {
+  const w = world(on)
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT } as any)
+  expect(w.registered.commands.filter(c => c.name === 'reviewer')).toHaveLength(1)
+})
+
 test('session.start：一個註冊失敗不連帶其他', async ($, on) => {
   const w = world(on, { failTool: 'submit_plan' })
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: ROOT } as any)
-  expect(w.registered.tools.map(t => t.name)).toEqual(['confirm_plan', 'record_cold_read'])
+  expect(w.registered.tools.map(t => t.name)).toEqual(['confirm_plan', 'record_cold_read', 'run_reviewer'])
   expect(w.registered.agents.length).toBe(1)
 })
 
