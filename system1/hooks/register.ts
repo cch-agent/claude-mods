@@ -17,7 +17,7 @@ import {
 import { PLANNER_PROMPT, SPEC_TAIL } from './prompts'
 import { reviewerCommand } from './reviewer-slash'
 import { RUN_DESCRIPTION, RUN_SCHEMA, runReviewer } from './reviewer-tool'
-import { SPEC_ID_RE, getRoot, listSpecFiles, readSpec, withSpecWrite, specsDir, writeSpec, type State } from './spec-store'
+import { SPEC_ID_RE, bumpPinEpoch, getRoot, resetPin, listSpecFiles, readSpec, withSpecWrite, specsDir, writeSpec, type State } from './spec-store'
 
 const SUBMIT = 'mcp__system1__submit_plan'
 const CONFIRM = 'mcp__system1__confirm_plan'
@@ -81,11 +81,11 @@ const RECORD_SCHEMA = {
     round: { type: 'integer', description: '冷讀輪次（從 1 起）' },
     comments: {
       type: 'array',
-      description: 'Codex 本輪提出的意見與處置',
+      description: '審查者本輪提出的意見與處置',
       items: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: 'Codex 的意見' },
+          text: { type: 'string', description: '審查者的意見' },
           disposition: { type: 'string', enum: [...DISPOSITIONS] },
           reason: { type: 'string', description: '處置理由' },
         },
@@ -99,10 +99,10 @@ const RECORD_SCHEMA = {
         type: 'object',
         properties: {
           text: { type: 'string' },
-          codex_argument: { type: 'string' },
+          reviewer_argument: { type: 'string' },
           claude_argument: { type: 'string' },
         },
-        required: ['text', 'codex_argument', 'claude_argument'],
+        required: ['text', 'reviewer_argument', 'claude_argument'],
       },
     },
   },
@@ -160,7 +160,7 @@ export const register: Register = on => {
     try {
       await $.tool.register({
         name: 'record_cold_read',
-        description: '記錄一輪 Codex 冷讀的意見、處置與未達成同意的項目，寫入規格的 checks.cold_read（只增不改）。主 session 每輪冷讀後呼叫。',
+        description: '記錄一輪審查者冷讀的意見、處置與未達成同意的項目，寫入規格的 checks.cold_read（只增不改）；審查者資訊由規格已固定的 checks.reviewer 帶入。主 session 每輪冷讀後呼叫。',
         inputSchema: RECORD_SCHEMA,
         isDeferred: false,
       })
@@ -241,6 +241,9 @@ export const register: Register = on => {
       for (const r of v.value.requirements) layer2[r.id] = flagSuspicious(r.text)
       const checks: Checks = { round: st.round, revision: st.revision, agent: agentKey, layer2 }
       if (prev?.checks.cold_read) checks.cold_read = prev.checks.cold_read // 冷讀紀錄只增不改，重送時帶過
+      // 固定的審查者只在 draft 重送時帶過；非 draft 的規格重送視為重新開始，寫入成功後作廢進行中的固定
+      const carryPin = prev?.status === 'draft' && prev.checks.reviewer !== undefined
+      if (carryPin) checks.reviewer = prev!.checks.reviewer
 
       // 狀態、時間、base_commit、checks 一律由 mod 決定；修改過的規格（含 confirmed）回到 draft
       const spec: Spec = {
@@ -258,6 +261,7 @@ export const register: Register = on => {
       if (supersedes !== undefined) spec.supersedes = supersedes
       if (next.signal.aborted) return textResult('呼叫已中斷，未寫入。')
       await writeSpec($, root, id, spec)
+      if (prev && !carryPin) bumpPinEpoch(id)
       const report = formatReport(spec)
       state.written = { seq: state.written.seq + 1, id, report }
       return textResult(report)
@@ -317,8 +321,22 @@ export const register: Register = on => {
     if (ans === '取消') return textResult(`使用者取消，以下規格維持原狀態：\n${unchanged}`)
     if (ans !== '確認') {
       const extra = ans === '修改' ? '' : `：${ans}`
+      // 要求修改一律清除固定的審查者（重新拆題後從第 1 輪重選）；只動本次詢問的規格，逐份重讀、單檔失敗不影響其他
+      const failed: string[] = []
+      await withSpecWrite(async () => {
+        for (const t of targets) {
+          try {
+            bumpPinEpoch(t.id)
+            const f = await readSpec($, root, t.id)
+            if (f?.checks.reviewer !== undefined) await writeSpec($, root, t.id, resetPin(f))
+          } catch {
+            failed.push(t.id)
+          }
+        }
+      })
+      const failNote = failed.length ? `\n清除固定的審查者失敗：${failed.join('、')}` : ''
       return textResult(
-        `使用者要求修改${extra}。以下規格維持原狀態：\n${unchanged}\n請依意見調整相關簡報，帶 spec_id 重派 planner 後，再以 spec_ids 帶本次全部規格呼叫一次。`,
+        `使用者要求修改${extra}。以下規格維持原狀態：\n${unchanged}${failNote}\n請依意見調整相關簡報，帶 spec_id 重派 planner 後，再以 spec_ids 帶本次全部規格呼叫一次。`,
       )
     }
 

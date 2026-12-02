@@ -759,7 +759,7 @@ test('record_cold_read inputSchema：欄位、disposition enum、unresolved 欄�
   expect(Object.keys(props).sort()).toEqual(['comments', 'round', 'spec_id', 'unresolved'])
   expect(Object.keys(props.comments.items.properties).sort()).toEqual(['disposition', 'reason', 'text'])
   expect(props.comments.items.properties.disposition.enum).toEqual(['edit_brief', 'replan', 'rebut'])
-  expect(Object.keys(props.unresolved.items.properties).sort()).toEqual(['claude_argument', 'codex_argument', 'text'])
+  expect(Object.keys(props.unresolved.items.properties).sort()).toEqual(['claude_argument', 'reviewer_argument', 'text'])
 })
 
 test('record_cold_read：寫入 comments（R27）與 unresolved（R27b），不動 status', async ($, on) => {
@@ -767,7 +767,7 @@ test('record_cold_read：寫入 comments（R27）與 unresolved（R27b），不�
   await $.tool.call(plan() as any)
   const p = specPath(w)
   const id = readJson(w, p).id
-  await $.tool.call(rec(id, { unresolved: [{ text: 'u', codex_argument: 'u1', claude_argument: 'v1' }] }))
+  await $.tool.call(rec(id, { unresolved: [{ text: 'u', reviewer_argument: 'u1', claude_argument: 'v1' }] }))
   const s = readJson(w, p)
   expect(s.checks.cold_read[0].comments[0].text).toBe('c1')
   expect(JSON.stringify(s.checks.cold_read)).toContain('u1')
@@ -865,10 +865,177 @@ test('confirm_plan 詢問文字：冷讀狀態只取本版紀錄', async ($, on)
   const id = readJson(w, p).id
   await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
   expect(w.asked[0]).toContain('尚無本版冷讀紀錄')
-  await $.tool.call(rec(id, { unresolved: [{ text: 'u', codex_argument: 'a', claude_argument: 'b' }] }))
+  await $.tool.call(rec(id, { unresolved: [{ text: 'u', reviewer_argument: 'a', claude_argument: 'b' }] }))
   await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
   expect(w.asked[1]).toContain('1 項冷讀未同意')
   await $.tool.call(plan({ spec_id: id }) as any) // round 變 2：舊紀錄不算本版
   await $.tool.call({ tool: CONFIRM, spec_id: id } as any)
   expect(w.asked[2]).toContain('尚無本版冷讀紀錄')
+})
+
+// ───────────────────── 審查者可切換：規格紀錄（T2） ─────────────────────
+const PIN_G = { reviewer: 'grok', billing: 'sub', model: 'm1' }
+const pinSpec = (w: World, p: string, pin: object | undefined) => {
+  const s = readJson(w, p)
+  if (pin) s.checks.reviewer = pin
+  else delete s.checks.reviewer
+  w.files.set(p, JSON.stringify(s))
+}
+const mkPinned = async ($: any, w: World, slug: string, pin: object | undefined = PIN_G) => {
+  const x = await mk($, w, slug)
+  pinSpec(w, x.p, pin)
+  return x
+}
+
+test('R36e：含 checks.reviewer 的 draft 以同 spec_id 重送 submit_plan → checks.reviewer 不變', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'r36e')
+  await $.tool.call(plan({ slug: 'r36e', spec_id: a.id }) as any)
+  expect(readJson(w, a.p).checks.reviewer).toEqual(PIN_G)
+})
+
+test('R38d：含 checks.reviewer 的 confirmed 規格以同 spec_id 重送 submit_plan → 沒有 checks.reviewer', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'r38d')
+  setStatus(w, a.p, 'confirmed')
+  await $.tool.call(plan({ slug: 'r38d', spec_id: a.id }) as any)
+  expect(readJson(w, a.p).status).toBe('draft')
+  expect('reviewer' in readJson(w, a.p).checks).toBe(false)
+})
+
+// 要求修改（含自由輸入）清除固定；取消不動；只動本次詢問的規格
+for (const [r, answer, expectCleared] of [['R38', '修改', true], ['R38b', 'x', true], ['R38e', '取消', false]] as const) {
+  test(`${r}：confirm_plan 答「${answer}」→ checks.reviewer ${expectCleared ? '被清除' : '不變'}`, async ($, on) => {
+    const w = world(on, { answer })
+    const a = await mkPinned($, w, `${r.toLowerCase()}-a`)
+    await $.tool.call({ tool: CONFIRM, spec_id: a.id } as any)
+    if (expectCleared) expect('reviewer' in readJson(w, a.p).checks).toBe(false)
+    else expect(readJson(w, a.p).checks.reviewer).toEqual(PIN_G)
+    expect(readJson(w, a.p).status).toBe('draft')
+  })
+}
+
+for (const [r, answer] of [['R38c', '修改'], ['R38i', 'x']] as const) {
+  test(`${r}：confirm_plan 詢問兩份含 checks.reviewer 的 draft、答「${answer}」→ 兩份都沒有`, async ($, on) => {
+    const w = world(on, { answer })
+    const a = await mkPinned($, w, `${r.toLowerCase()}-a`)
+    const b = await mkPinned($, w, `${r.toLowerCase()}-b`, { reviewer: 'codex', billing: 'sub' })
+    await confirmMany($, a.id, b.id)
+    expect('reviewer' in readJson(w, a.p).checks).toBe(false)
+    expect('reviewer' in readJson(w, b.p).checks).toBe(false)
+  })
+}
+
+for (const [r, answer] of [['R38g', '修改'], ['R38h', 'x']] as const) {
+  test(`${r}：規格 A 含 checks.reviewer，confirm_plan 只詢問 B、答「${answer}」→ A 不變`, async ($, on) => {
+    const w = world(on, { answer })
+    const a = await mkPinned($, w, `${r.toLowerCase()}-a`)
+    const b = await mkPinned($, w, `${r.toLowerCase()}-b`, { reviewer: 'codex', billing: 'sub' })
+    await $.tool.call({ tool: CONFIRM, spec_id: b.id } as any)
+    expect(readJson(w, a.p).checks.reviewer).toEqual(PIN_G)
+    expect('reviewer' in readJson(w, b.p).checks).toBe(false)
+  })
+}
+
+test('R38：「確認」保留 checks.reviewer', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'keep')
+  await $.tool.call({ tool: CONFIRM, spec_id: a.id } as any)
+  expect(readJson(w, a.p).status).toBe('confirmed')
+  expect(readJson(w, a.p).checks.reviewer).toEqual(PIN_G)
+})
+
+test('R40：record_cold_read 的 unresolved 每筆含 text、reviewer_argument、claude_argument', async ($, on) => {
+  const w = world(on)
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT } as any)
+  const props = w.registered.tools.find(t => t.name === 'record_cold_read').inputSchema.properties.unresolved.items
+  expect(Object.keys(props.properties).sort()).toEqual(['claude_argument', 'reviewer_argument', 'text'])
+  expect([...props.required].sort()).toEqual(['claude_argument', 'reviewer_argument', 'text'])
+})
+
+test('R40b：record_cold_read 帶 unresolved reviewer_argument u1 → cold_read 紀錄含 u1', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'r40b')
+  await $.tool.call(rec(a.id, { unresolved: [{ text: 'u', reviewer_argument: 'u1', claude_argument: 'v1' }] }))
+  expect(JSON.stringify(readJson(w, a.p).checks.cold_read)).toContain('"reviewer_argument":"u1"')
+})
+
+const legacyEntry = { round: 1, spec_round: 1, spec_revision: 1, at: 't', comments: [], unresolved: [{ text: 'u', codex_argument: 'old', claude_argument: 'v' }] }
+test('R40c：confirm_plan 處理紀錄含 codex_argument 的規格、答「確認」→ confirmed', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'r40c')
+  const s = readJson(w, a.p)
+  s.checks.cold_read = [legacyEntry]
+  w.files.set(a.p, JSON.stringify(s))
+  await $.tool.call({ tool: CONFIRM, spec_id: a.id } as any)
+  expect(readJson(w, a.p).status).toBe('confirmed')
+})
+
+test('R40d：cold_read 舊紀錄用 codex_argument，再呼叫 record_cold_read → 舊紀錄內容不變', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'r40d')
+  const s = readJson(w, a.p)
+  s.checks.cold_read = [legacyEntry]
+  w.files.set(a.p, JSON.stringify(s))
+  await $.tool.call(rec(a.id))
+  const after = readJson(w, a.p).checks.cold_read
+  expect(after).toHaveLength(2)
+  expect(after[0]).toEqual(legacyEntry)
+})
+
+test('R41：checks.reviewer 為 grok＋sub＋m1，record_cold_read → 新紀錄存 grok、sub、m1', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'r41')
+  await $.tool.call(rec(a.id))
+  const e = readJson(w, a.p).checks.cold_read[0]
+  expect([e.reviewer, e.billing, e.model]).toEqual(['grok', 'sub', 'm1'])
+})
+
+test('R41b：record_cold_read 的 inputSchema 沒有 reviewer、billing、model 欄位', async ($, on) => {
+  const w = world(on)
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT } as any)
+  const keys = Object.keys(w.registered.tools.find(t => t.name === 'record_cold_read').inputSchema.properties)
+  for (const k of ['reviewer', 'billing', 'model']) expect(keys).not.toContain(k)
+})
+
+test('R41c：規格沒有 checks.reviewer，record_cold_read 帶 comments c1 → 紀錄含 c1', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'r41c')
+  await $.tool.call(rec(a.id))
+  expect(readJson(w, a.p).checks.cold_read[0].comments[0].text).toBe('c1')
+})
+
+test('R41d：規格沒有 checks.reviewer → 新紀錄沒有 reviewer、billing、model 鍵', async ($, on) => {
+  const w = world(on)
+  const a = await mk($, w, 'r41d')
+  await $.tool.call(rec(a.id))
+  const e = readJson(w, a.p).checks.cold_read[0]
+  for (const k of ['reviewer', 'billing', 'model']) expect(k in e).toBe(false)
+})
+
+test('R41e：A 的 checks.reviewer 為 grok、B 為 codex，對 B 呼叫 → 新紀錄存 codex', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'r41e-a')
+  const b = await mkPinned($, w, 'r41e-b', { reviewer: 'codex', billing: 'sub' })
+  await $.tool.call(rec(b.id))
+  expect(readJson(w, b.p).checks.cold_read[0].reviewer).toBe('codex')
+  expect(readJson(w, a.p).checks.cold_read).toBe(undefined)
+})
+
+test('R41g：checks.reviewer 為 codex＋sub、無 model → 新紀錄沒有 model 鍵', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'r41g', { reviewer: 'codex', billing: 'sub' })
+  await $.tool.call(rec(a.id))
+  const e = readJson(w, a.p).checks.cold_read[0]
+  expect(e.reviewer).toBe('codex')
+  expect('model' in e).toBe(false)
+})
+
+test('R41h：checks.reviewer 為 grok＋sub，呼叫 record_cold_read → checks.reviewer 不變', async ($, on) => {
+  const w = world(on)
+  const a = await mkPinned($, w, 'r41h', { reviewer: 'grok', billing: 'sub' })
+  await $.tool.call(rec(a.id))
+  expect(readJson(w, a.p).checks.reviewer).toEqual({ reviewer: 'grok', billing: 'sub' })
 })

@@ -5,9 +5,9 @@ export interface Requirement { id: string; text: string; verify_by: VerifyBy }
 export interface OpenQuestion { req_id: string; question: string; options: string[]; recommended: number; why: string }
 export type Disposition = 'edit_brief' | 'replan' | 'rebut'
 export interface ColdReadComment { text: string; disposition: Disposition; reason: string }
-export interface ColdReadUnresolved { text: string; codex_argument: string; claude_argument: string }
+export interface ColdReadUnresolved { text: string; reviewer_argument: string; claude_argument: string }
 export interface ColdReadInput { spec_id: string; round: number; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
-export interface ColdReadEntry { round: number; spec_round: number; spec_revision: number; at: string; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
+export interface ColdReadEntry { round: number; spec_round: number; spec_revision: number; at: string; reviewer?: string; billing?: 'sub' | 'api'; model?: string; comments: ColdReadComment[]; unresolved: ColdReadUnresolved[] }
 export interface ReviewerPin { reviewer: string; billing: 'sub' | 'api'; model?: string; effort?: string }
 export interface Checks { round: number; revision: number; agent: string; layer2: Record<string, string[]>; cold_read?: ColdReadEntry[]; reviewer?: ReviewerPin }
 export interface Spec { schema: 1; id: string; status: 'draft' | 'confirmed' | 'superseded'; created_at: string; confirmed_at?: string; base_commit?: string; intent: string; requirements: Requirement[]; out_of_scope: string[]; supersedes?: string[]; open_questions: OpenQuestion[]; checks: Checks }
@@ -178,21 +178,23 @@ export function validateColdRead(input: unknown): { ok: true; value: ColdReadInp
         errors.push(`${label} 必須是物件`)
         continue
       }
-      for (const k of ['text', 'codex_argument', 'claude_argument'] as const) if (!isStr(u[k]) || !u[k].trim()) errors.push(`${label}：${k} 不可為空`)
-      unresolved.push({ text: u.text as string, codex_argument: u.codex_argument as string, claude_argument: u.claude_argument as string })
+      for (const k of ['text', 'reviewer_argument', 'claude_argument'] as const) if (!isStr(u[k]) || !u[k].trim()) errors.push(`${label}：${k} 不可為空`)
+      unresolved.push({ text: u.text as string, reviewer_argument: u.reviewer_argument as string, claude_argument: u.claude_argument as string })
     }
   }
   if (errors.length) return { ok: false, errors }
   return { ok: true, value: { spec_id: input.spec_id as string, round: input.round as number, comments, unresolved } }
 }
 
-/** 只增不改：在 checks.cold_read 末尾加一筆，記下寫入當下規格的 round／revision；不動其他欄位、不改傳入物件。 */
+/** 只增不改：在 checks.cold_read 末尾加一筆，記下寫入當下規格的 round／revision，並從 checks.reviewer 帶入 reviewer／billing／model（沒有就不寫鍵）；不動其他欄位、不改傳入物件。 */
 export function appendColdRead(spec: Spec, input: Omit<ColdReadInput, 'spec_id'>, at: string): Spec {
+  const pin = spec.checks.reviewer
   const entry: ColdReadEntry = {
     round: input.round,
     spec_round: spec.checks.round,
     spec_revision: spec.checks.revision,
     at,
+    ...(pin ? { reviewer: pin.reviewer, billing: pin.billing, ...(pin.model !== undefined ? { model: pin.model } : {}) } : {}),
     comments: input.comments,
     unresolved: input.unresolved,
   }
