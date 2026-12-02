@@ -183,10 +183,10 @@ test('R37j：checks.reviewer 為 codex＋sub，全域檔改為 api，cold_read �
   await run($, COLD)
   expect(adjacent(only(k), '-u', 'CODEX_API_KEY')).toBe(true)
 })
-test('R37k：checks.reviewer 為 grok＋api、專案未核准，第 2 次 cold_read → `$.ui.ask` 呼叫 0 次', async ($, on) => {
+test('R37k：checks.reviewer 為 grok＋api、專案未核准，第 2 次 cold_read → `$.ui.ask` 呼叫 1 次（2026-12-02 起固定的 api 執行前問一次）', async ($, on) => {
   const k = await setup($, on, P({ reviewer: 'grok', billing: 'api' }, { p: { billing: 'api' } }))
   await run($, COLD)
-  expect(k.asked).toHaveLength(0)
+  expect(k.asked).toHaveLength(1)
   expect(k.spawns).toHaveLength(1)
 })
 test('R37l：checks.reviewer 為 grok＋sub，第 2 次 cold_read 退出碼 1 → checks.reviewer 不變', async ($, on) => {

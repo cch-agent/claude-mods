@@ -66,6 +66,8 @@ export type Kit = {
   asked: string[]
   fetches: any[]
   clock: ReturnType<typeof mock.clock>
+  /** $.clock.sleep 的毫秒數（測試中立即返回，不等時鐘） */
+  sleeps: number[]
   mktemps: string[]
   registered: { tools: any[]; commands: any[]; agents: any[] }
 }
@@ -86,7 +88,15 @@ export function kit(on: any, o: KitOpts = {}): Kit {
     spawnAborted: [],
     asked: [],
     fetches: [],
-    clock: mock.clock(on),
+    // $.clock.sleep 立即返回並記錄毫秒數；after／every 仍由模擬時鐘推進
+    clock: mock.clock(((name: string, ...a: unknown[]) =>
+      name === 'clock.sleep'
+        ? on(name, (_: unknown, e: any) => {
+            k.sleeps.push(e.ms)
+            return ok(undefined)
+          })
+        : (on as any)(name, ...a)) as any),
+    sleeps: [],
     mktemps: [],
     registered: { tools: [], commands: [], agents: [] },
   }
@@ -266,6 +276,8 @@ export type World = {
   reply?: Reply | ((snap: SpawnSnapshot) => Reply)
   fetch?: KitOpts['fetch']
   answer?: KitOpts['answer']
+  /** 優先於預設的 process.run 夾具；回 undefined 則走預設 */
+  run?: RunFixture
 }
 
 const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
@@ -293,7 +305,9 @@ export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
     writeFail: w.writeFail,
     onRead: w.onRead ? p => w.onRead!(p, k) : undefined,
     fetch: w.fetch,
-    run: argv => {
+    run: (argv, e) => {
+      const own = w.run?.(argv, e)
+      if (own) return own
       const a = argv.join(' ')
       if (argv[0] === 'which') return { exitCode: w.missing?.includes(argv[1]) ? 1 : 0, stdout: `/bin/${argv[1]}` }
       if (a.endsWith('codex login status')) return w.codexIn === false ? { exitCode: 1, stdout: 'Not logged in' } : { stdout: 'Logged in using ChatGPT' }

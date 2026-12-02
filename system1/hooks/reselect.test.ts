@@ -118,12 +118,12 @@ table([
     expect(k.spawns).toHaveLength(1)
   }],
 ])
-test('R49h：首次 cold_read 帶 grok＋api 答同意成功，第 2 次 cold_read → `$.ui.ask` 呼叫 0 次', async ($, on) => {
+test('R49h：首次 cold_read 帶 grok＋api 答同意成功，第 2 次 cold_read → `$.ui.ask` 再呼叫 1 次（改選不寫核准；2026-12-02 起固定的 api 執行前問一次）', async ($, on) => {
   const k = await setup($, on, { env: KEYS, status: 'draft' })
   await run($, rs('grok', 'api'))
   expect(k.asked).toHaveLength(1)
   await run($, COLD)
-  expect(k.asked).toHaveLength(1)
+  expect(k.asked).toHaveLength(2)
   expect(k.spawns).toHaveLength(2)
   expect(exe(k, 1)).toBe('grok')
 })

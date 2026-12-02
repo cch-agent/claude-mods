@@ -197,3 +197,72 @@ table([
     expect(k.spawns[0].env?.GROK_AUTH_PATH).toBeTruthy()
   }],
 ])
+
+// ───────────────────────── T9（2026-12-02 使用者決定）：固定的 api 審查者執行前問一次 ─────────────────────────
+
+const PIN_API = { reviewer: 'codex', billing: 'api' }
+const PIN_SUB = { reviewer: 'codex', billing: 'sub' }
+const pinW = (o: World = {}): World => ({ env: KEYS, status: 'draft', pin: PIN_API, ...o })
+const specPin = (k: Kit) => JSON.parse(k.files.get('/repo/context/specs/spec1.json')!).checks.reviewer
+
+test('T9：固定 codex＋api、專案未核准、答同意 → 問 1 次、全域檔 approved_api_projects 含專案根目錄、執行 1 次', async ($, on) => {
+  const k = await setup($, on, pinW())
+  await run($, COLD)
+  expect(k.asked).toHaveLength(1)
+  expect(globalOf(k).approved_api_projects).toContain('/repo')
+  expect(k.spawns).toHaveLength(1)
+})
+test('T9：問句說明此規格固定用 api 計費、可能產生費用、專案路徑、同意會記住', async ($, on) => {
+  const k = await setup($, on, pinW())
+  await run($, COLD)
+  const q = k.asked[0]
+  for (const s of ['固定', 'api', '費用', '/repo', '記住']) expect(q).toContain(s)
+})
+for (const answer of ['不同意', 'reject']) {
+  test(`T9：固定 codex＋api、專案未核准、答「${answer}」→ 失敗、CLI 執行 0 次、checks.reviewer 不變、全域檔不寫`, async ($, on) => {
+    const k = await setup($, on, pinW({ answer, g: { approved_api_projects: ['/p'] } }))
+    failure(await run($, COLD))
+    expect(k.asked).toHaveLength(1)
+    expect(k.spawns).toHaveLength(0)
+    expect(specPin(k)).toEqual(PIN_API)
+    expect(globalOf(k).approved_api_projects).toEqual(['/p'])
+    expect(configWrites(k)).toBe(0)
+  })
+}
+test('T9：固定 codex＋api、專案未核准、同意但寫入全域檔失敗 → 失敗、CLI 執行 0 次、checks.reviewer 不變', async ($, on) => {
+  const k = await setup($, on, pinW({ writeFail: p => (p.endsWith('/.claude/reviewer.json') ? 'EACCES' : undefined) }))
+  failure(await run($, COLD))
+  expect(k.spawns).toHaveLength(0)
+  expect(specPin(k)).toEqual(PIN_API)
+})
+test('T9：固定 codex＋api、專案根目錄已在全域檔 approved_api_projects → 不問、執行 1 次', async ($, on) => {
+  const k = await setup($, on, pinW({ g: { approved_api_projects: ['/repo'] } }))
+  await run($, COLD)
+  expect(k.asked).toHaveLength(0)
+  expect(k.spawns).toHaveLength(1)
+})
+test('T9：固定 codex＋sub、專案未核准 → 不問、執行 1 次', async ($, on) => {
+  const k = await setup($, on, pinW({ pin: PIN_SUB }))
+  await run($, COLD)
+  expect(k.asked).toHaveLength(0)
+  expect(k.spawns).toHaveLength(1)
+})
+test('T9：固定 codex＋api、答同意後第 2 輪 → 第 2 輪不問、共執行 2 次', async ($, on) => {
+  const k = await setup($, on, pinW())
+  await run($, COLD)
+  await run($, COLD)
+  expect(k.asked).toHaveLength(1)
+  expect(k.spawns).toHaveLength(2)
+})
+test('T9：固定 codex＋api、全域檔核准只列別的專案 → 仍問 1 次並追加專案根目錄', async ($, on) => {
+  const k = await setup($, on, pinW({ g: { approved_api_projects: ['/other'] } }))
+  await run($, COLD)
+  expect(k.asked).toHaveLength(1)
+  expect(globalOf(k).approved_api_projects).toEqual(['/other', '/repo'])
+})
+test('T9：改選 grok＋api、答同意 → 問 1 次、仍不寫全域檔核准', async ($, on) => {
+  const k = await setup($, on, { env: KEYS, status: 'draft' })
+  await run($, { ...COLD, reviewer: 'grok', billing: 'api' })
+  expect(k.asked).toHaveLength(1)
+  expect(configWrites(k)).toBe(0)
+})

@@ -213,3 +213,62 @@ test('R35g：custom.mycli＋sub 執行失敗、MY_KEY 有值、有 api → mycli
   expect(exec(k)).toHaveLength(1)
   expect(exec(k)[0].slice(-2)).toEqual(['x', 's'])
 })
+
+// ───────────────────────── T9：內建審查者登入探測，未登入重試一次（審查執行本身不重試） ─────────────────────────
+
+const probes = (k: Kit, exe: string) => k.runs.filter(a => a.includes(exe) && !a.includes('which'))
+const PROBE = [
+  ['codex', 'codex', 'Logged in using ChatGPT', 'Not logged in'],
+  ['grok', 'grok', 'logged in with x', 'none'],
+  ['gemini', 'agy', '', ''],
+] as const
+const seq = (exe: string, good: string, bad: string, okAt: number | null): World['run'] => {
+  let n = 0
+  return argv => {
+    if (!argv.includes(exe) || argv[0] === 'which') return undefined
+    n++
+    const pass = okAt !== null && n >= okAt
+    if (exe === 'agy') return { exitCode: pass ? 0 : 1 }
+    return pass ? { stdout: good } : { exitCode: 1, stdout: bad }
+  }
+}
+for (const [name, exe, good, bad] of PROBE) {
+  test(`T9：${name} 第 1 次探測未登入、第 2 次已登入 → 等 1500ms、可用、審查執行`, async ($, on) => {
+    const k = await setup($, on, { g: { reviewer: name }, run: seq(exe, good, bad, 2) })
+    const r = await run($)
+    expect(k.sleeps).toEqual([1500])
+    expect(probes(k, exe)).toHaveLength(2)
+    expect(probes(k, exe)[1]).toEqual(probes(k, exe)[0])
+    expect(k.spawns).toHaveLength(1)
+    expect(r.startsWith('審查者：')).toBe(true)
+  })
+  test(`T9：${name} 兩次探測都未登入 → 不可用、每次狀態恰探測 2 次、CLI 0 次`, async ($, on) => {
+    const k = await setup($, on, { g: { reviewer: name }, run: seq(exe, good, bad, null) })
+    const r = await run($)
+    // 執行前檢查與失敗狀態表各算一次狀態，每次 2 探測、等 1 次
+    expect(probes(k, exe)).toHaveLength(4)
+    expect(k.sleeps).toEqual([1500, 1500])
+    noRun(k)
+    expect(rowOf(r, name)).toContain('sub 不可用')
+  })
+  test(`T9：${name} 第 1 次探測已登入 → 恰探測 1 次、不等待`, async ($, on) => {
+    const k = await setup($, on, { g: { reviewer: name }, run: seq(exe, good, bad, 1) })
+    await run($)
+    expect(probes(k, exe)).toHaveLength(1)
+    expect(k.sleeps).toEqual([])
+  })
+}
+test('T9：探測丟例外（逾時）→ 不重試、每次狀態只探測 1 次、不等待', async ($, on) => {
+  const k = await setup($, on, {
+    g: { reviewer: 'grok' },
+    run: argv => {
+      if (argv.includes('grok') && argv[0] !== 'which') throw new Error('timeout')
+      return undefined
+    },
+  })
+  const r = await run($)
+  // 執行前檢查與失敗狀態表各探測 1 次，兩次都不重試
+  expect(probes(k, 'grok')).toHaveLength(2)
+  expect(k.sleeps).toEqual([])
+  expect(rowOf(r, 'grok')).toContain('sub 不可用')
+})

@@ -66,10 +66,17 @@ async function builtinSub($: any, name: Builtin): Promise<Verdict> {
     const s = await agySettings($)
     if (!s.ok) return s
   }
-  try {
+  // 登入探測可能撞上憑證換新（真機：grok 憑證過期時第一次回未登入、背景約 0.7 秒換好），
+  // 所以未登入時等 1500ms 再探測一次，以第二次為準。例外（含逾時）不重試。
+  // 「失敗不自動重試」指審查執行本身，不含這裡的登入探測。
+  const probe = async (): Promise<boolean> => {
     const r = await $.process.run([...envPrefix(info.unset), ...info.probe], { cwd: '/', timeoutMs: 15000 })
-    const res = { exitCode: r.exitCode ?? 1, stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') }
-    return info.loggedIn(res) ? ok : no('未登入')
+    return info.loggedIn({ exitCode: r.exitCode ?? 1, stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') })
+  }
+  try {
+    if (await probe()) return ok
+    await $.clock.sleep(1500)
+    return (await probe()) ? ok : no('未登入')
   } catch (e) {
     return no(`未登入（探測失敗：${e instanceof Error ? e.message : String(e)}）`)
   }

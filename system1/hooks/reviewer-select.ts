@@ -36,9 +36,22 @@ async function askAgree($: any, question: string): Promise<boolean> {
   }
 }
 
-/** 步驟 6：固定不問；訂閱不問；改選＋api 一律問一次（不寫核准）；設定＋api 且專案層生效而未核准才問，同意則寫入全域檔 */
+/** 同意後把專案根目錄寫入全域檔 approved_api_projects；寫入失敗則不放行 */
+async function approve($: any, root: string): Promise<Verdict> {
+  const p = await paths($, root)
+  const w = await updateLayer($, p.global, '全域檔', raw => addApproved(raw, root))
+  return w.ok ? { ok: true } : { ok: false, reason: `無法記錄核准：${w.error}` }
+}
+
+/** 步驟 6：訂閱不問；固定＋api 且專案未核准 → 問一次，同意則寫入全域檔（2026-12-02 使用者決定）；改選＋api 一律問一次（不寫核准）；設定＋api 且專案層生效而未核准才問，同意則寫入全域檔 */
 export async function consent($: any, root: string, c: Choice, s: Settings): Promise<Verdict> {
-  if (c.source === 'pinned' || c.billing === 'sub') return { ok: true }
+  if (c.billing === 'sub') return { ok: true }
+  if (c.source === 'pinned') {
+    if (s.approved.includes(root)) return { ok: true }
+    const q = `此規格已固定使用 ${c.reviewer} 的 api 計費，可能產生費用，專案 ${root} 尚未核准。同意並記住（寫入全域檔的 approved_api_projects，之後此專案不再詢問）？`
+    if (!(await askAgree($, q))) return { ok: false, reason: '使用者未同意此規格固定的 api 計費' }
+    return approve($, root)
+  }
   if (c.source === 'reselect') {
     const q = `本次審查要以 ${c.reviewer} 的 api 計費執行（可能產生費用）。同意？`
     return (await askAgree($, q)) ? { ok: true } : { ok: false, reason: '使用者未同意 api 計費' }
@@ -46,9 +59,7 @@ export async function consent($: any, root: string, c: Choice, s: Settings): Pro
   if (!s.projectEffective || s.approved.includes(root)) return { ok: true }
   const q = `專案設定檔指定了 api 計費（${c.reviewer}，可能產生費用），專案 ${root} 尚未核准。同意並記入全域檔的 approved_api_projects？`
   if (!(await askAgree($, q))) return { ok: false, reason: '使用者未同意此專案使用 api 計費' }
-  const p = await paths($, root)
-  const w = await updateLayer($, p.global, '全域檔', raw => addApproved(raw, root))
-  return w.ok ? { ok: true } : { ok: false, reason: `無法記錄核准：${w.error}` }
+  return approve($, root)
 }
 
 /** 在 withSpecWrite 內重讀；規格不在、epoch 已變、已有不同的固定 → 不寫。只在 fresh 上加 checks.reviewer */
