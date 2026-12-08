@@ -17,7 +17,7 @@ const has: [string, string[]][] = [
   ['R42d：第 5 步列出 content 的組成', ['簡報全文', '規格全文', '三項檢查', '前幾輪意見與回覆']],
   ['R42e：保留三項檢查', ['偏離本意', '沒有 context 的 agent 會誤會', '驗收條件模糊']],
   ['R42f：保留三種處置', ['自己改簡報', '重派 `system1:planner`', '回覆理由給審查者']],
-  ['R42g：保留冷讀最多 5 輪', ['最多 5 輪']],
+  ['R42g：冷讀最多 3 輪', ['最多 3 輪', '第 3 輪結束仍未同意', '直接進第 6 步問使用者']],
   ['R42h：保留輪數規則', ['重派 planner、重送規格，輪數續算', '使用者在第 6 步要求修改', '從第 1 輪重算']],
   ['R42m：呼叫時傳 kind、purpose、content、spec_id、item_count', ['kind', 'purpose', 'content', 'spec_id', 'item_count']],
 ]
@@ -38,8 +38,8 @@ test('R42i：第 1 輪審查者不可用時，用 AskUserQuestion 列出可用�
   expect(SPEC_TAIL).toContain('第 1 輪：')
 })
 
-test('R42j：第 2–5 輪審查者不可用時停下、規格維持 draft、保留已完成輪次', () => {
-  const line = SPEC_TAIL.split('\n').find(l => l.includes('第 2–5 輪：停下'))!
+test('R42j：第 2–3 輪審查者不可用時停下、規格維持 draft、保留已完成輪次', () => {
+  const line = SPEC_TAIL.split('\n').find(l => l.includes('第 2–3 輪：停下'))!
   expect(line).toContain('規格維持 draft')
   expect(line).toContain('保留已完成的輪次')
 })
