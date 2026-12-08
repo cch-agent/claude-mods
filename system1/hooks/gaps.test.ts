@@ -20,7 +20,7 @@ const waitSpawn = async (k: Kit) => {
   expect(k.spawns).toHaveLength(1)
 }
 
-// ───────────────────────── 缺口 1：第 2–5 輪訂閱（固定的 sub 一律走訂閱前綴） ─────────────────────────
+// ───────────────────────── 缺口 1：第 2–3 輪訂閱（固定的 sub 一律走訂閱前綴） ─────────────────────────
 
 const SUBS: [string, PinnedReviewer, World, string[]][] = [
   ['codex', { reviewer: 'codex', billing: 'sub' }, { g: { reviewer: 'codex', billing: 'api' } }, ['env', '-u', 'CODEX_API_KEY', '-u', 'OPENAI_API_KEY', 'codex', 'exec']],
