@@ -1,7 +1,7 @@
 # my-mods 進度與決策
 
 ## 2026-12-08（system1：冷讀上限改 3 輪）
-- 使用者決定：與審查者（其他 model）冷讀討論最多 3 輪（原 5 輪，取代 ADR 0001／0002 的「最多 5 輪」）；第 3 輪結束仍未同意，就停止討論，把雙方論點列出，直接進第 6 步問使用者。改動只在 `system1/hooks/prompts.ts` 第 5 步文字與對應測試；`claude plugin test system1` 758 pass。程式端沒有輪數上限檢查，上限完全靠 prompt。system1 升為 0.6.1，已併回 main（未 push）；push 後各專案 `/plugin marketplace update cch` 才會用到新上限。
+- 使用者決定：與審查者（其他 model）冷讀討論最多 3 輪（原 5 輪，取代 ADR 0001／0002 的「最多 5 輪」）；第 3 輪結束仍未同意，就停止討論，把雙方論點列出，直接進第 6 步問使用者。改動只在 `system1/hooks/prompts.ts` 第 5 步文字與對應測試；`claude plugin test system1` 758 pass。程式端沒有輪數上限檢查，上限完全靠 prompt。system1 升為 0.6.1，已併回 main 並 push；各專案執行 `/plugin marketplace update cch` 後才會用到新上限。
 
 ## 2026-12-02（system1：審查者可切換）
 - 需求：以指令切換審查者（codex／grok／gemini）與訂閱或 API。決策見 `docs/adr/0002-switchable-reviewer.md`；簡報 `context/briefs/20261202-switchable-reviewer.md`。規格 `context/specs/20261202-0824-switchable-reviewer.json`（confirmed）。冷讀改由 grok（訂閱、grok-4.7 xhigh，使用者指示）跑滿 5 輪，仍有 8 條未同意（皆為測試組合缺口，雙方論點在規格 checks.cold_read 第 5 輪），使用者 2026-12-02 已確認規格（553 條，confirmed），8 條列為已知缺口（實作時已加測於 gaps.test.ts）。grok 單輪最長約 12.5 分鐘以上；prompt 約 118KB 時輸出自稱「規格中段被截斷」並自行補讀。
