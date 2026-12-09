@@ -1,5 +1,13 @@
 # my-mods 進度與決策
 
+## 2026-12-09（調查：run_reviewer 逾時原因）
+- 全部對話紀錄去重後 66 次 `run_reviewer`：53 成功、7 缺結論行或輸出為空（審查者在 headless 想跑 `find`／`python3`／`flutter` 被拒）、4 次逾時 30 分鐘、2 次未登入。
+- 4 次逾時全在 gogolo 同一 session（12/9 本地 01:19、01:51、01:52、09:24），3 次 grok、1 次 gemini。每次都在 Mac 進入 Idle Sleep 時發生（`pmset -g log`）；grok daemon log 記錄 `Stall check ran late - the process was not running`，延遲 886–980 秒，對上 Maintenance Sleep 的 905–995 秒，醒來後 `ECONNRESET`／`PING timed out` 重試。成功的 grok 冷讀本身要 7–18 分鐘（xhigh），一次睡眠就超過 30 分鐘。
+- 同一回合送出的兩個 `run_reviewer` 是串行執行：第二個的 grok 在第一個結束後才啟動，總耗時 79 分鐘。
+- 已修（system1 0.6.2，併回 main 並 push）：`execute` 在審查者 spawn 前另起獨立的 `caffeinate -i -t 1800`（秒數由 `TIMEOUT_MS` 算出），`finally` 以 `return()` 停止；起不來時審查照常。不用包住審查者 argv，避免砍 caffeinate 時審查者變孤兒。`claude plugin test system1` 762 pass。只擋閒置睡眠，闔蓋或手動睡眠仍會逾時。
+- 未驗證：真實 runtime 中 `next()` 等待中呼叫 `return()` 是否確實結束程序（審查者本體的 `stop()` 用同一機制；`-t 1800` 為上限）。`awake.result` 提前關閉可能有未處理 rejection，與審查者串流相同，未觀察到問題，不處理。
+- 未處理：同一回合多個 `run_reviewer` 串行執行；審查者 headless 想跑指令被拒而缺結論行（7 次）。
+
 ## 2026-12-08（system1：冷讀上限改 3 輪）
 - 使用者決定：與審查者（其他 model）冷讀討論最多 3 輪（原 5 輪，取代 ADR 0001／0002 的「最多 5 輪」）；第 3 輪結束仍未同意，就停止討論，把雙方論點列出，直接進第 6 步問使用者。改動只在 `system1/hooks/prompts.ts` 第 5 步文字與對應測試；`claude plugin test system1` 758 pass。程式端沒有輪數上限檢查，上限完全靠 prompt。system1 升為 0.6.1，已併回 main 並 push；各專案執行 `/plugin marketplace update cch` 後才會用到新上限。
 
