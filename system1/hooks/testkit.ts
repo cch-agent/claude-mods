@@ -50,6 +50,8 @@ export type KitOpts = {
   writeFail?: (path: string) => string | undefined
   /** 每次 fs.read 前呼叫（用來在特定時機改檔或中斷） */
   onRead?: (path: string) => void
+  /** true：spawn caffeinate 時直接 throw（模擬非 macOS） */
+  caffeinateFail?: boolean
   /** http.fetch 的回覆；未給則任何 fetch 都算錯誤（並計數） */
   fetch?: (e: any) => { status: number; text: string } | Promise<{ status: number; text: string }>
 }
@@ -62,6 +64,8 @@ export type Kit = {
   removed: string[]
   runs: string[][]
   spawns: SpawnSnapshot[]
+  /** caffeinate（防睡眠）spawn 另記，不混入 spawns；stopped 為該程序是否已被停止 */
+  caffeinates: { argv: string[]; cwd?: string; stopped: boolean }[]
   spawnAborted: boolean[]
   asked: string[]
   fetches: any[]
@@ -85,6 +89,7 @@ export function kit(on: any, o: KitOpts = {}): Kit {
     removed: [],
     runs: [],
     spawns: [],
+    caffeinates: [],
     spawnAborted: [],
     asked: [],
     fetches: [],
@@ -134,6 +139,17 @@ export function kit(on: any, o: KitOpts = {}): Kit {
   })
 
   on('process.spawn', async function* (_: unknown, e: any, next: any) {
+    if (e.argv[0] === 'caffeinate') {
+      if (o.caffeinateFail) throw new Error('ENOENT: caffeinate')
+      const c = { argv: [...e.argv], cwd: e.cwd, stopped: false }
+      k.caffeinates.push(c)
+      await new Promise<void>(res => {
+        if (next.signal.aborted) res()
+        next.signal.addEventListener('abort', () => res())
+      })
+      c.stopped = true
+      return { value: { code: null, signal: 'SIGTERM' } } as never
+    }
     const snap: SpawnSnapshot = {
       argv: [...e.argv],
       cwd: e.cwd,
@@ -275,6 +291,7 @@ export type World = {
   onRead?: (path: string, k: Kit) => void
   reply?: Reply | ((snap: SpawnSnapshot) => Reply)
   fetch?: KitOpts['fetch']
+  caffeinateFail?: boolean
   answer?: KitOpts['answer']
   /** 優先於預設的 process.run 夾具；回 undefined 則走預設 */
   run?: RunFixture
@@ -305,6 +322,7 @@ export async function setup($: any, on: any, w: World = {}): Promise<Kit> {
     writeFail: w.writeFail,
     onRead: w.onRead ? p => w.onRead!(p, k) : undefined,
     fetch: w.fetch,
+    caffeinateFail: w.caffeinateFail,
     run: (argv, e) => {
       const own = w.run?.(argv, e)
       if (own) return own

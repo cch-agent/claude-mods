@@ -63,6 +63,7 @@ export async function execute(
   let timer: { cancel: () => void } | undefined
   let onAbort: (() => void) | undefined
   let applied: TierValue = {}
+  let awake: AsyncGenerator<any, any, any> | undefined
   try {
     let work: string
     let io: string
@@ -103,6 +104,13 @@ export async function execute(
 
     let stdout = ''
     let stderr = ''
+    // 審查期間擋住 macOS 閒置睡眠（睡眠會凍結審查者造成逾時）；獨立程序、盡力而為，失敗不影響審查
+    try {
+      awake = $.process.spawn({ argv: ['caffeinate', '-i', '-t', String(TIMEOUT_MS / 1000)], cwd: '/' })
+      void Promise.resolve(awake.next()).catch(() => {})
+    } catch {
+      awake = undefined
+    }
     const it = $.process.spawn({ argv: inv.argv, cwd: work, env: inv.env, input: inv.input })
     const dead = new Promise<'timeout' | 'abort'>(res => {
       timer = $.clock.after(TIMEOUT_MS, () => res('timeout'))
@@ -147,6 +155,7 @@ export async function execute(
       else stdout += r.value.text
     }
   } finally {
+    if (awake) void Promise.resolve(awake.return(undefined)).catch(() => {})
     timer?.cancel()
     if (onAbort) signal.removeEventListener('abort', onAbort)
     await cleanup($, dirs)
