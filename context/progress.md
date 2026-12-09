@@ -1,5 +1,10 @@
 # my-mods 進度與決策
 
+## 2026-12-09（決定：先關閉 system1，改走 Matt 流程）
+- 使用者決定關閉 system1（`~/.claude/settings.json` 的 `system1@cch` 改為 false），改用 mattpocock-skills 的 `/grill-with-docs → /to-spec → /to-tickets → /implement`；之後 to-spec 若真的出現語意誤會，再考慮重開。
+- 若重開，先做的設計改動（尚未實作，待 grill）：簡報「限制與決定」編號 D1…、requirement 加 `source` 欄位由 `submit_plan` 以程式檢查覆蓋；冷讀改為逐條 D 核對「這組條目是否等於這條決定」，第 2 輪後只重送偏離的 D；檢查（2）（3）限縮為「必須寫出兩種會導致不同實作的讀法」；單份規格設大小上限（約 80 條／30KB）。
+- 依據：Matt plugin 1.3.1 的 `docs/engineering/to-tickets.md`、`implement.md`（垂直切片、一張 ticket 一個新 session、超過 100k tokens 就拆）；Anthropic best-practices（審查者要限定範圍，每次都必須成立的規則用 hook）。
+
 ## 2026-12-09（調查：run_reviewer 逾時原因）
 - 全部對話紀錄去重後 66 次 `run_reviewer`：53 成功、7 缺結論行或輸出為空（審查者在 headless 想跑 `find`／`python3`／`flutter` 被拒）、4 次逾時 30 分鐘、2 次未登入。
 - 4 次逾時全在 gogolo 同一 session（12/9 本地 01:19、01:51、01:52、09:24），3 次 grok、1 次 gemini。每次都在 Mac 進入 Idle Sleep 時發生（`pmset -g log`）；grok daemon log 記錄 `Stall check ran late - the process was not running`，延遲 886–980 秒，對上 Maintenance Sleep 的 905–995 秒，醒來後 `ECONNRESET`／`PING timed out` 重試。成功的 grok 冷讀本身要 7–18 分鐘（xhigh），一次睡眠就超過 30 分鐘。
