@@ -83,6 +83,43 @@ test('R33f：審查者輸出分四片、每片真實等 4 秒（總長 16 秒＞
   expect(r.endsWith('\n\n1234')).toBe(true)
 })
 
+// ───────────────────────── 防閒置睡眠：審查期間以獨立的 caffeinate -i 程序擋住 ─────────────────────────
+
+test('caffeinate：審查執行期間有 caffeinate -i 程序、成功結束後被停止，審查者 argv 不被包裝', async ($, on) => {
+  const k = await setup($, on, { g: grok, reply: { chunks: [{ stream: 'stdout', text: 'B', delayMs: 300 }] } })
+  const p = run($)
+  await wait(k)
+  expect(k.caffeinates).toHaveLength(1)
+  expect(k.caffeinates[0].argv).toEqual(['caffeinate', '-i', '-t', '1800'])
+  expect(k.caffeinates[0].cwd).toBe('/')
+  expect(k.caffeinates[0].stopped).toBe(false)
+  expect(k.spawns[0].argv).not.toContain('caffeinate')
+  success(await p)
+  expect(k.caffeinates[0].stopped).toBe(true)
+})
+test('caffeinate：審查失敗（退出碼 1）後 caffeinate 被停止', async ($, on) => {
+  const k = await setup($, on, { g: grok, reply: { code: 1 } })
+  failure(await run($))
+  expect(k.caffeinates).toHaveLength(1)
+  expect(k.caffeinates[0].stopped).toBe(true)
+})
+test('caffeinate：逾時 30 分鐘後 caffeinate 被停止', async ($, on) => {
+  const k = await setup($, on, { g: grok, reply: { hang: true } })
+  const p = run($)
+  await wait(k)
+  expect(k.caffeinates[0].stopped).toBe(false)
+  await k.clock.advance(30 * 60e3)
+  failure(await p)
+  expect(k.caffeinates[0].stopped).toBe(true)
+})
+test('caffeinate：spawn caffeinate 丟錯（非 macOS）→ 審查照常成功', async ($, on) => {
+  const k = await setup($, on, { g: grok, reply: { stdout: 'B' }, caffeinateFail: true })
+  const r = await run($)
+  success(r)
+  expect(r.endsWith('\n\nB')).toBe(true)
+  expect(k.caffeinates).toHaveLength(0)
+})
+
 // ───────────────────────── R20：暫存目錄 ─────────────────────────
 
 test('R20：cwd 是新建的空暫存目錄，prompt 檔在另一個 io 目錄；暫存目錄落在專案之下 → 不執行', async ($, on) => {

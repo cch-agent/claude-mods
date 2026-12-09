@@ -1,6 +1,6 @@
 {
   "name": "system1",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "hook：名稱含 grill 或 plan 的 skill 收尾時，寫需求簡報到 context/briefs、拆題成 context/specs 規格檔，拆題後由主 session 以可切換的審查者（codex／grok／gemini／自訂 CLI，訂閱或 API）冷讀檢查，內容會送到選定的審查者；Jev 只用來選檔位，只收到任務類型、目的、條目數、內容長度；使用者確認後生效（停用 plugin 即關閉）",
   "author": {
     "name": "ChengHung"
